@@ -1,4 +1,5 @@
 use proc_macros::{LuaUnion, LuaVal};
+use ultraviolet::Slerp;
 
 use crate::{
     components::{Time, Transform},
@@ -32,12 +33,12 @@ pub enum PlaybackMode {
 
 #[derive(Debug, Clone, LuaVal)]
 #[lua(no_default)]
-pub struct Then {
+struct Then {
     next_mode: Box<PlaybackMode>,
 }
 #[derive(Debug, Clone, LuaVal)]
 #[lua(no_default)]
-pub struct Blend {
+struct Blend {
     blend_progress: f32,
     /// if > 0, wait this long before even starting the source
     delay: f32,

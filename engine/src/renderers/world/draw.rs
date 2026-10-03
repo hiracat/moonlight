@@ -15,9 +15,17 @@ use gpu_allocator::vulkan::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::{io::Write, ptr};
-use tracing::instrument;
+use tracing::{instrument, trace};
 
 pub const FRAMES_IN_FLIGHT: usize = 2;
+
+//HACK: this is bad, but i just wanna get it to work, ill fix it later
+pub struct Ids {
+    pub albedo: ImageId,
+    pub position: ImageId,
+    pub normal: ImageId,
+    pub final_color: ImageId,
+}
 
 pub struct WorldRenderer {
     swapchain_image_id: ImageId,
@@ -25,10 +33,10 @@ pub struct WorldRenderer {
     // indexed by PipelineHandle
     pub pipeline_manager: PipelineManager,
     pub rendergraph_config: RenderGraph,
-    //ir to quicly convert rendergraph into commands
-    pub graph: CompiledRenderGraph,
+    // one per swapchain image
+    pub graph: Vec<CompiledRenderGraph>,
 
-    pub descriptor_manager: DescriptorManager,
+    pub descriptor_manager: [DescriptorManager; FRAMES_IN_FLIGHT],
 
     device: Arc<ash::Device>,
 }
@@ -60,7 +68,7 @@ pub struct ComputeDispatch {
 }
 
 impl WorldRenderer {
-    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     pub fn record_commands(
         &mut self,
         world: &mut World,
@@ -68,23 +76,10 @@ impl WorldRenderer {
         command_buffer: vk::CommandBuffer,
         window_size: vk::Extent2D,
         resource_manager: &mut ResourceManager,
-        swapchain_resources: &SwapchainResources,
         swapchain_image_index: usize,
         frame_in_flight: usize,
     ) {
-        self.descriptor_manager.begin_frame(frame_in_flight);
-
-        let mut imported_images: HashMap<ImageId, vk::Image> = HashMap::new();
-        imported_images.insert(
-            self.swapchain_image_id,
-            swapchain_resources.swapchain_images[swapchain_image_index],
-        );
-        let mut imported_views: HashMap<ImageId, vk::ImageView> = HashMap::new();
-        imported_views.insert(
-            self.swapchain_image_id,
-            swapchain_resources.swapchain_image_views[swapchain_image_index],
-        );
-
+        self.descriptor_manager[frame_in_flight].begin_frame();
         let jobs =
             self.setup_gpu_build_draw_jobs(resource_manager, world, frame_in_flight, window_size);
         let scissor = vk::Rect2D {
@@ -100,8 +95,8 @@ impl WorldRenderer {
             min_depth: 0.0,
         };
 
-        let graph = &mut self.graph;
-        for cmd in &graph.commands(&self.rendergraph_config) {
+        let graph = &self.graph[swapchain_image_index];
+        for cmd in &graph.commands {
             match cmd {
                 GraphCommand::ClearImage {
                     image,
@@ -111,7 +106,7 @@ impl WorldRenderer {
                     unsafe {
                         self.device.cmd_clear_color_image(
                             command_buffer,
-                            graph.get_image_from_id(image, &imported_images),
+                            graph.get_image_from_id(image),
                             *image_layout,
                             &vk::ClearColorValue::default(),
                             &[*range],
@@ -122,10 +117,8 @@ impl WorldRenderer {
                     color_attachments,
                     depth,
                 } => unsafe {
-                    let color_attachments_vk: Vec<_> = color_attachments
-                        .iter()
-                        .map(|x| x.to_vulkan(graph.get_view_from_id(&x.image, &imported_views)))
-                        .collect();
+                    let color_attachments_vk: Vec<_> =
+                        color_attachments.iter().map(|x| x.to_vulkan()).collect();
 
                     device.cmd_begin_rendering(
                         command_buffer,
@@ -139,9 +132,7 @@ impl WorldRenderer {
                             p_color_attachments: color_attachments_vk.as_ptr(),
                             p_depth_attachment: &depth
                                 .as_ref()
-                                .map(|x| {
-                                    x.to_vulkan(graph.get_view_from_id(&x.image, &imported_views))
-                                })
+                                .map(|x| x.to_vulkan())
                                 .unwrap_or(vk::RenderingAttachmentInfo::default()),
                             ..Default::default()
                         },
@@ -161,7 +152,7 @@ impl WorldRenderer {
                     aspect_mask,
                 } => {
                     let image_barriers = [vk::ImageMemoryBarrier2 {
-                        image: graph.get_image_from_id(image_id, &imported_images),
+                        image: graph.get_image_from_id(image_id),
                         old_layout: *src_layout,
                         new_layout: *dst_layout,
                         src_stage_mask: *src_stage,
@@ -200,14 +191,13 @@ impl WorldRenderer {
                     match job_list {
                         PipelineJob::Graphics(draw_jobs) => {
                             for job in draw_jobs {
-                                let (pipeline_layout, set_layout) = &self.descriptor_manager.bind(
-                                    frame_in_flight,
-                                    resource_manager,
-                                    graph,
-                                    *pipeline_handle,
-                                    &job.descriptor_sets,
-                                    &imported_views,
-                                );
+                                let (pipeline_layout, set_layout) =
+                                    &self.descriptor_manager[frame_in_flight].bind(
+                                        resource_manager,
+                                        graph,
+                                        *pipeline_handle,
+                                        &job.descriptor_sets,
+                                    );
                                 unsafe {
                                     device.cmd_bind_descriptor_sets(
                                         command_buffer,
@@ -252,14 +242,13 @@ impl WorldRenderer {
                             }
                         }
                         PipelineJob::Compute(compute_dispatch) => {
-                            let (pipeline_layout, descriptor_sets) = &self.descriptor_manager.bind(
-                                frame_in_flight,
-                                resource_manager,
-                                graph,
-                                *pipeline_handle,
-                                &compute_dispatch.bindings,
-                                &imported_views,
-                            );
+                            let (pipeline_layout, descriptor_sets) =
+                                &self.descriptor_manager[frame_in_flight].bind(
+                                    resource_manager,
+                                    graph,
+                                    *pipeline_handle,
+                                    &compute_dispatch.bindings,
+                                );
                             unsafe {
                                 device.cmd_bind_descriptor_sets(
                                     command_buffer,
@@ -303,7 +292,7 @@ impl WorldRenderer {
             let job_set = (pipeline.write_data_and_build_draw_jobs)(
                 world,
                 resource_manager,
-                &mut self.descriptor_manager,
+                &mut self.descriptor_manager[frame_in_flight],
                 handle,
                 extent,
             );
@@ -314,34 +303,47 @@ impl WorldRenderer {
 
     #[allow(clippy::too_many_lines)]
     pub fn init(context: &VulkanContext, swapchain_resources: &SwapchainResources) -> Self {
+        let color_formats = [
+            vk::Format::A2B10G10R10_UNORM_PACK32,
+            vk::Format::R16G16B16A16_SFLOAT,
+            vk::Format::R32G32B32A32_SFLOAT,
+        ];
         let (graph, pipelines, descriptor_managers, final_color) =
             create_builtin_graphics_pipelines(
                 context.device.clone(),
                 context.allocator(),
                 swapchain_resources.swapchain_image_format.format,
+                vk::Format::D32_SFLOAT,
+                &color_formats,
             );
 
-        let mut imported_images = HashMap::new();
-        imported_images.insert(
-            final_color,
-            ImportedImageBinding {
-                current_layout: vk::ImageLayout::UNDEFINED,
-                last_access: vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
-                last_stage: vk::PipelineStageFlags2::TOP_OF_PIPE,
-            },
-        );
-        let compiled_graph = graph.compile(
-            context.device.clone(),
-            context.allocator(),
-            &imported_images,
-            swapchain_resources.image_size.width,
-            swapchain_resources.image_size.height,
-        );
+        let mut graphs = Vec::new();
+        for i in 0..swapchain_resources.swapchain_images.len() {
+            let mut imported_images = HashMap::new();
+            imported_images.insert(
+                final_color,
+                ImportedImageBinding {
+                    pre_initialized: false,
+                    image: swapchain_resources.swapchain_images[i],
+                    view: swapchain_resources.swapchain_image_views[i],
+                    current_layout: vk::ImageLayout::UNDEFINED,
+                    last_access: vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
+                    last_stage: vk::PipelineStageFlags2::TOP_OF_PIPE,
+                },
+            );
+            graphs.push(graph.compile(
+                context.device.clone(),
+                context.allocator(),
+                &imported_images,
+                swapchain_resources.image_size.width,
+                swapchain_resources.image_size.height,
+            ));
+        }
 
         WorldRenderer {
             descriptor_manager: descriptor_managers,
             swapchain_image_id: final_color,
-            graph: compiled_graph,
+            graph: graphs,
             rendergraph_config: graph,
             device: context.device.clone(),
             pipeline_manager: pipelines,
@@ -353,24 +355,30 @@ impl WorldRenderer {
         context: &VulkanContext,
         swapchain_resources: &SwapchainResources,
     ) {
-        let mut imported_images = HashMap::new();
-        imported_images.insert(
-            self.swapchain_image_id,
-            ImportedImageBinding {
-                current_layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-                last_access: vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
-                last_stage: vk::PipelineStageFlags2::TOP_OF_PIPE,
-            },
-        );
-        let graph = self.rendergraph_config.compile(
-            context.device.clone(),
-            context.allocator(),
-            &imported_images,
-            swapchain_resources.image_size.width,
-            swapchain_resources.image_size.height,
-        );
+        let mut graphs = Vec::new();
+        for i in 0..swapchain_resources.swapchain_images.len() {
+            let mut imported_images = HashMap::new();
+            imported_images.insert(
+                self.swapchain_image_id,
+                ImportedImageBinding {
+                    pre_initialized: false,
+                    image: swapchain_resources.swapchain_images[i],
+                    view: swapchain_resources.swapchain_image_views[i],
+                    current_layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                    last_access: vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
+                    last_stage: vk::PipelineStageFlags2::TOP_OF_PIPE,
+                },
+            );
+            graphs.push(self.rendergraph_config.compile(
+                context.device.clone(),
+                context.allocator(),
+                &imported_images,
+                swapchain_resources.image_size.width,
+                swapchain_resources.image_size.height,
+            ));
+        }
 
-        self.graph = graph;
+        self.graph = graphs;
     }
 }
 
@@ -424,10 +432,6 @@ pub(crate) fn instant_submit_command_buffer(
     unsafe { device.destroy_fence(fence, None) };
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum AllocationFailure {
-    ZeroSizeBuffer,
-}
 pub fn alloc_buffers(
     memory_allocator: SharedAllocator,
     buffer_count: usize,
@@ -439,12 +443,9 @@ pub fn alloc_buffers(
     linear: bool,
     data: &[u8],
     name: &str,
-) -> Result<(Vec<vk::Buffer>, Vec<Allocation>), AllocationFailure> {
+) -> (Vec<vk::Buffer>, Vec<Allocation>) {
     let mut buffers = vec![];
     let mut allocations = vec![];
-    if size == 0 {
-        return Err(AllocationFailure::ZeroSizeBuffer);
-    }
     for _ in 0..buffer_count {
         let buffer = unsafe {
             device.create_buffer(
@@ -482,5 +483,5 @@ pub fn alloc_buffers(
         allocations.push(alloc);
         buffers.push(buffer);
     }
-    Ok((buffers, allocations))
+    (buffers, allocations)
 }

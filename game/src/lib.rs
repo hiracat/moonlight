@@ -7,18 +7,20 @@ use std::f32::consts::PI;
 use std::sync::OnceLock;
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::reload;
+use ultraviolet::Bivec3;
 
-use glam::{Quat, Vec3};
+use image::ImageReader;
 use moonlight::{
     components::{AmbientLight, Camera, DirectionalLight, PointLight, Time, Transform},
     core::{App, Controllable, Engine, Keyboard, MouseState, System, TerrainMap},
     ecs::{OptM, ReqM, World},
     physics::{Collider, Obb, RigidBody},
-    resources::Skybox,
+    resources::{self, Material, Skybox},
 };
 use proc_macros::LuaRef;
 use tracing::{trace, warn};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
+use ultraviolet::{Rotor3, Slerp, Vec3};
 use winit::keyboard::KeyCode;
 
 type FilterHandle = tracing_subscriber::reload::Handle<
@@ -101,11 +103,12 @@ fn start(world: &mut World, engine: &mut Engine) {
         Vec3::new(0.0, 5.0, -10.0),
         60.0,
         0.1,
+        200.0,
         height as f32 / width as f32,
     );
     let directional = DirectionalLight::create(
         Vec3::new(200.0, 10.0, 0.0),
-        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
         Vec3::new(0.0, 0.0, 0.0),
         Vec3::new(0.0, 0.0, 0.0),
         0.0,
@@ -113,23 +116,23 @@ fn start(world: &mut World, engine: &mut Engine) {
     );
     let ambient = AmbientLight::create(Vec3::new(1.0, 1.0, 0.8), 0.35);
 
-    // let heightmap = TerrainMap {
-    //     map: engine.resource_manager.create_texture(
-    //         "data/simple_heightmap.exr",
-    //         resources::TextureFormat::HeightF32,
-    //     ),
-    //     cpu_map: ImageReader::open("data/simple_heightmap.exr")
-    //         .unwrap()
-    //         .decode()
-    //         .unwrap()
-    //         .to_luma32f(),
-    //     size: 2000.0,
-    //     height: 300.0,
-    //     resolution: 10,
-    // };
+    let heightmap = TerrainMap {
+        map: engine.resource_manager.create_texture(
+            "data/simple_heightmap.exr",
+            resources::TextureFormat::HeightF32,
+        ),
+        cpu_map: ImageReader::open("data/simple_heightmap.exr")
+            .unwrap()
+            .decode()
+            .unwrap()
+            .to_luma32f(),
+        size: 2000.0,
+        height: 300.0,
+        resolution: 1000,
+    };
 
     world.add_resource(UIStuff::default()).unwrap();
-    // world.add_resource(heightmap).unwrap();
+    world.add_resource(heightmap).unwrap();
     let config = Config::default();
     world.add_resource(config).unwrap();
 
@@ -137,7 +140,9 @@ fn start(world: &mut World, engine: &mut Engine) {
     world.add_resource(directional).unwrap();
     world.add_resource(ambient).unwrap();
     world
-        .add_resource(CameraOffset { offset: Vec3::ZERO })
+        .add_resource(CameraOffset {
+            offset: Vec3::zero(),
+        })
         .unwrap();
 
     let skybox = engine.resource_manager.create_cubemap(&[
@@ -155,8 +160,8 @@ fn start(world: &mut World, engine: &mut Engine) {
         .add(
             fox,
             Transform::from(
-                Some(Vec3::new(0.0, 3.0, 0.0)),
-                Some(Quat::IDENTITY),
+                Some(Vec3::new(0.0, 42.0, 0.0)),
+                Some(Rotor3::identity()),
                 Some(Vec3::new(1.0, 1.0, 1.0)),
             ),
         )
@@ -166,8 +171,8 @@ fn start(world: &mut World, engine: &mut Engine) {
         .add(
             fox,
             Controllable {
-                speed: 2.0,
-                sprint_speed: 6.0,
+                speed: 7.0,
+                sprint_speed: 20.0,
             },
         )
         .unwrap();
@@ -193,11 +198,20 @@ fn start(world: &mut World, engine: &mut Engine) {
 
     // ground
     let ground = world.spawn("ground");
+    // let ground_tex = engine.resource_manager.create_texture(
+    //     "data/models/textures/ground_roots.png",
+    //     resources::TextureFormat::Srgba,
+    // );
+
+    // world
+    //     .add(ground, Material::create(ground_tex, None))
+    //     .unwrap();
+
     world
         .add(
             ground,
             Transform::from(
-                Some(Vec3::new(0.0, -2.0, 0.0)),
+                Some(Vec3::new(0.0, 40.0, 0.0)),
                 None,
                 Some(Vec3::new(1000.0, 1.0, 1000.0)),
             ),
@@ -223,127 +237,119 @@ fn start(world: &mut World, engine: &mut Engine) {
             )),
         )
         .unwrap();
-    // let ground_tex = engine.resource_manager.create_texture(
-    //     "data/models/textures/ground_roots.png",
-    //     resources::TextureFormat::Srgba,
-    // );
-
-    // world
-    //     .add(ground, Material::create(ground_tex, None))
-    //     .unwrap();
 
     // cube 1
-    // let cube1 = world.spawn("cube1");
-    // world
-    //     .add(
-    //         cube1,
-    //         Transform::from(
-    //             Some(Vec3::new(-5.0, 4.0, 0.0)),
-    //             None,
-    //             Some(Vec3::new(1.0, 1.0, 1.0)),
-    //         ),
-    //     )
-    //     .unwrap();
-    // world.add(cube1, RigidBody::new()).unwrap();
-    // world
-    //     .add(
-    //         cube1,
-    //         Collider::Obb(Obb::new(Vec3::new(2.0, 2.0, 2.0), Vec3::zero())),
-    //     )
-    //     .unwrap();
-    // world
-    //     .add(
-    //         cube1,
-    //         engine
-    //             .resource_manager
-    //             .load_gltf_asset("data/models/large_cube.glb")
-    //             .0,
-    //     )
-    //     .unwrap();
-    //
-    // // cube 2
-    // let cube2 = world.spawn("cube2");
-    // world
-    //     .add(
-    //         cube2,
-    //         Transform::from(
-    //             Some(Vec3::new(4.0, 5.0, -3.0)),
-    //             None,
-    //             Some(Vec3::new(1.5, 1.5, 1.5)),
-    //         ),
-    //     )
-    //     .unwrap();
-    // world.add(cube2, RigidBody::new()).unwrap();
-    // world
-    //     .add(
-    //         cube2,
-    //         Collider::Obb(Obb::new(Vec3::new(2.0, 2.0, 2.0), Vec3::zero())),
-    //     )
-    //     .unwrap();
-    // world
-    //     .add(
-    //         cube2,
-    //         engine
-    //             .resource_manager
-    //             .load_gltf_asset("data/models/large_cube.glb")
-    //             .0,
-    //     )
-    //     .unwrap();
-    //
-    // // cube 3
-    // let cube3 = world.spawn("cube3");
-    // world
-    //     .add(
-    //         cube3,
-    //         Transform::from(
-    //             Some(Vec3::new(0.0, 1.0, 6.0)),
-    //             None,
-    //             Some(Vec3::new(0.8, 0.8, 0.8)),
-    //         ),
-    //     )
-    //     .unwrap();
-    // world.add(cube3, RigidBody::new()).unwrap();
-    // world
-    //     .add(
-    //         cube3,
-    //         Collider::Obb(Obb::new(Vec3::new(2.0, 2.0, 2.0), Vec3::zero())),
-    //     )
-    //     .unwrap();
-    // world
-    //     .add(
-    //         cube3,
-    //         engine
-    //             .resource_manager
-    //             .load_gltf_asset("data/models/large_cube.glb")
-    //             .0,
-    //     )
-    //     .unwrap();
+    let cube1 = world.spawn("cube1");
+    world
+        .add(
+            cube1,
+            Transform::from(
+                Some(Vec3::new(-5.0, 42.0, 0.0)),
+                None,
+                Some(Vec3::new(1.0, 1.0, 1.0)),
+            ),
+        )
+        .unwrap();
+    world.add(cube1, RigidBody::new()).unwrap();
+    world
+        .add(
+            cube1,
+            Collider::Obb(Obb::new(Vec3::new(2.0, 2.0, 2.0), Vec3::zero())),
+        )
+        .unwrap();
+    world
+        .add(
+            cube1,
+            engine
+                .resource_manager
+                .load_gltf_asset("data/models/large_cube.glb")
+                .0,
+        )
+        .unwrap();
+
+    // cube 2
+    let cube2 = world.spawn("cube2");
+    world
+        .add(
+            cube2,
+            Transform::from(
+                Some(Vec3::new(4.0, 45.0, -3.0)),
+                None,
+                Some(Vec3::new(1.5, 1.5, 1.5)),
+            ),
+        )
+        .unwrap();
+    world.add(cube2, RigidBody::new()).unwrap();
+    world
+        .add(
+            cube2,
+            Collider::Obb(Obb::new(Vec3::new(2.0, 2.0, 2.0), Vec3::zero())),
+        )
+        .unwrap();
+    world
+        .add(
+            cube2,
+            engine
+                .resource_manager
+                .load_gltf_asset("data/models/large_cube.glb")
+                .0,
+        )
+        .unwrap();
+
+    // cube 3
+    let cube3 = world.spawn("cube3");
+    world
+        .add(
+            cube3,
+            Transform::from(
+                Some(Vec3::new(0.0, 41.0, 6.0)),
+                None,
+                Some(Vec3::new(0.8, 0.8, 0.8)),
+            ),
+        )
+        .unwrap();
+    world.add(cube3, RigidBody::new()).unwrap();
+    world
+        .add(
+            cube3,
+            Collider::Obb(Obb::new(Vec3::new(2.0, 2.0, 2.0), Vec3::zero())),
+        )
+        .unwrap();
+    world
+        .add(
+            cube3,
+            engine
+                .resource_manager
+                .load_gltf_asset("data/models/large_cube.glb")
+                .0,
+        )
+        .unwrap();
 
     // lights
     let blue_light = world.spawn("blue_light");
     world
-        .add(blue_light, PointLight::new(Vec3::new(0.2, 1.0, 0.7), 1.0))
+        .add(blue_light, PointLight::new(Vec3::new(1.0, 1.4, 5.0), 2.0))
         .unwrap();
     world
         .add(
             blue_light,
-            Transform::from(Some(Vec3::new(0.0, 0.0, 0.0)), None, None),
+            Transform::from(Some(Vec3::new(8.0, 50.0, -5.0)), None, None),
         )
         .unwrap();
 
-    // let warm_light = world.spawn("warm_light");
-    // world
-    //     .add(
-    //         warm_light,
-    //         PointLight::new(Vec3::new(1.0 * 5.0, 0.7 * 5.0, 0.3 * 5.0), 1.0),
-    //     )
-    //     .unwrap();
-    // world
-    //     .add(
-    //         warm_light,
-    //         Transform::from(Some(Vec3::new(-6.0, 6.0, 4.0)), None, None),
-    //     )
-    //     .unwrap();
+    let warm_light = world.spawn("warm_light");
+    world
+        .add(
+            warm_light,
+            PointLight::new(Vec3::new(1.0 * 5.0, 0.7 * 5.0, 0.3 * 5.0), 1.0),
+        )
+        .unwrap();
+    world
+        .add(
+            warm_light,
+            Transform::from(Some(Vec3::new(-6.0, 46.0, 4.0)), None, None),
+        )
+        .unwrap();
     world.add_resource(TracingConfig::default()).unwrap();
 }
 
@@ -630,15 +636,15 @@ fn physics_update(world: &mut World, delta_time: f32) {
         //NOTE:COMPUTES THE HORIZONTAL SPEED REDUCTION
         let horizontal_velocity = Vec3::new(rigidbody.velocity.x, 0.0, rigidbody.velocity.z);
         let horizontal_friction: f32 = 20.0; // how many units of speed to remove per second
-        if horizontal_velocity.length() > 0.0 {
+        if horizontal_velocity.mag() > 0.0 {
             // compute how much to drop this frame:
             let frame_decel = horizontal_friction * delta_time;
 
-            if horizontal_velocity.length() <= frame_decel {
+            if horizontal_velocity.mag() <= frame_decel {
                 rigidbody.velocity.x = 0.0;
                 rigidbody.velocity.z = 0.0;
             } else {
-                let direction = horizontal_velocity.normalize();
+                let direction = horizontal_velocity.normalized();
                 let decel = direction * frame_decel;
                 rigidbody.velocity.x -= decel.x;
                 rigidbody.velocity.z -= decel.z;
@@ -685,16 +691,15 @@ fn physics_update(world: &mut World, delta_time: f32) {
             }
         }
     }
-    if let Some(terrain) = unsafe { &mut *(world_ptr) }.get_resource::<TerrainMap>() {
-        for collider in collidable {
-            let distance = collider.1.0.position.y
-                - terrain.get_height_at(collider.1.0.position.x, collider.1.0.position.z);
-
-            if distance < 0.0 && collider.1.2.is_some() {
-                collider.1.0.position.y -= distance;
-
-                collision_penetrations.push((collider.0, Vec3::new(0.0, distance, 0.0)));
-            }
+    let terrain = unsafe { &mut *(world_ptr) }
+        .get_resource::<TerrainMap>()
+        .unwrap();
+    for collider in collidable {
+        let distance = collider.1.0.position.y
+            - terrain.get_height_at(collider.1.0.position.x, collider.1.0.position.z);
+        if distance < 0.0 && collider.1.2.is_some() {
+            collider.1.0.position.y -= distance;
+            collision_penetrations.push((collider.0, Vec3::new(0.0, distance, 0.0)));
         }
     }
 
@@ -704,8 +709,8 @@ fn physics_update(world: &mut World, delta_time: f32) {
             .get_mut::<(RigidBody,)>(entity)
             .expect("thing with collision regesterd should have rigidbody");
         let mut restitution = 0.3;
-        if rigidbody.velocity.length_squared() < 0.3 {
-            rigidbody.velocity = Vec3::ZERO;
+        if rigidbody.velocity.mag_sq() < 0.3 {
+            rigidbody.velocity = Vec3::zero();
             restitution = 0.0;
         }
         rigidbody.velocity = set_axis_component(rigidbody.velocity, pen_vec, restitution);
@@ -715,7 +720,7 @@ fn physics_update(world: &mut World, delta_time: f32) {
 // accepts a velocity, a minimum vector to resolve the collision, a coefficient of restitution, and returns the new
 // velocity
 fn set_axis_component(velocity: Vec3, collision_vector: Vec3, restitution: f32) -> Vec3 {
-    let collision = collision_vector.normalize();
+    let collision = collision_vector.normalized();
     let projection = collision * velocity.dot(collision);
     velocity - (1.0 + restitution) * projection
 }
@@ -726,19 +731,29 @@ fn camera_update(world: &mut World, _delta_time: f32, offset: Vec3) {
     let camera = *world.get_mut_resource::<Camera>().unwrap();
     let height = world
         .get_resource::<TerrainMap>()
-        .map(|x| x.get_height_at(camera.position.x, camera.position.z))
-        .unwrap_or(f32::NEG_INFINITY);
+        .unwrap()
+        .get_height_at(camera.position.x, camera.position.z);
     let camera = world.get_mut_resource::<Camera>().unwrap();
 
     let sensativity = 0.002;
     camera.pitch += mouse.y * sensativity;
     camera.yaw -= mouse.x * sensativity;
-    camera.pitch = camera.pitch.clamp(-PI / 2.0 + 1e-4, PI / 2.0 - 1e-4);
-    // i could not tell you why the sign is wrong for yaw, it just is
-    camera.rotation = Quat::from_euler(glam::EulerRot::YXZ, camera.yaw, -camera.pitch, 0.0);
+    if camera.pitch / PI < -0.499999 {
+        camera.pitch = -(PI / 2.0) + 0.000001;
+    }
+    if camera.pitch / PI > 0.500001 {
+        camera.pitch = (PI / 2.0) - 0.000001;
+    }
+    camera.rotation = Rotor3::from_euler_angles(0.0, -camera.pitch, -camera.yaw);
 
     let target_distance = 10.0;
-    let backward = camera.rotation * Vec3::Z;
+    let backward = Vec3 {
+        x: 0.0,
+        y: 0.0,
+        z: 1.0,
+    }
+    .rotated_by(camera.rotation)
+    .normalized();
 
     let camera_relative_offset = camera.rotation * offset;
     let target = player_transform.position + camera_relative_offset;
@@ -758,134 +773,114 @@ fn player_update(world: &mut World, delta_time: f32) {
         fp_trap::enable();
     }
 
-    // First pass: get player position.
+    // first pass: get player position
     let player_pos = {
         let mut binding = world.query_mut::<(ReqM<Controllable>, ReqM<Transform>)>();
         let (_, (_, transform)) = binding.next().unwrap();
         transform.position
     };
 
-    // Sample terrain if a TerrainMap exists.
-    // If there is no terrain map, fall back to flat ground.
-    let (terrain_normal, terrain_height) = world
-        .get_resource::<TerrainMap>()
-        .map(|terrainmap| {
-            (
-                terrainmap.get_normal_at(player_pos.x, player_pos.z),
-                terrainmap.get_height_at(player_pos.x, player_pos.z),
-            )
-        })
-        .unwrap_or((Vec3::Y, player_pos.y));
+    // sample terrain while we have no other borrows
+    let (terrain_normal, terrain_height) = {
+        let terrainmap = world.get_resource::<TerrainMap>().unwrap();
+        (
+            terrainmap.get_normal_at(player_pos.x, player_pos.z),
+            terrainmap.get_height_at(player_pos.x, player_pos.z),
+        )
+    };
 
     let keyboard = world
         .get_resource::<Keyboard>()
         .expect("keyboard should have been added during resumed")
         .clone();
 
-    let mut delta_v = Vec3::ZERO;
+    let mut delta_v = Vec3::zero();
     let mut jump = 0.0;
-
     let camera_rotation = world.get_resource::<Camera>().unwrap().rotation;
-
     let mut binding = world.query_mut::<(ReqM<Controllable>, ReqM<Transform>, ReqM<RigidBody>)>();
-
     let (_, (control, transform, rigidbody)) = binding.next().expect("player should exist!");
-
     let mut max_speed = control.speed;
 
     if keyboard.is_down(KeyCode::ShiftLeft) {
         max_speed = control.sprint_speed;
     }
-
     if keyboard.is_down(KeyCode::KeyW) {
         delta_v += Vec3::new(0.0, 0.0, -1.0);
     }
-
     if keyboard.is_down(KeyCode::KeyS) {
         delta_v += Vec3::new(0.0, 0.0, 1.0);
     }
-
     if keyboard.is_down(KeyCode::KeyD) {
         delta_v += Vec3::new(1.0, 0.0, 0.0);
     }
-
     if keyboard.is_down(KeyCode::KeyA) {
         delta_v += Vec3::new(-1.0, 0.0, 0.0);
     }
 
-    // BUG: allows the player to jump at the apex of their jump,
-    // but the period of time which the bug is viable to exploit
-    // is almost zero so not going to fix.
+    // BUG: allows the player to jump at the apex of their jump, but the period of time which the
+    // bug is viable to exploit is almost zero so not going to fix
     if keyboard.is_down(KeyCode::Space) && rigidbody.velocity.y.abs() < 0.00001 {
-        jump = 8.0;
+        jump = 8.0
     }
-
     delta_v = camera_rotation * delta_v;
 
-    // Don't allow camera pitch to affect horizontal movement.
     delta_v = Vec3 {
         x: delta_v.x,
         y: 0.0,
         z: delta_v.z,
     };
 
-    if delta_v.length_squared() > 1e-6 {
-        delta_v = delta_v.normalize();
+    if delta_v.mag_sq() > 1e-6 {
+        delta_v.normalize();
     } else {
-        delta_v = Vec3::ZERO;
+        delta_v = Vec3::zero();
     }
 
-    if delta_v != Vec3::ZERO {
+    if delta_v != Vec3::zero() {
         let on_ground = (terrain_height - player_pos.y).abs() < 0.6;
-        let n = terrain_normal.normalize();
+        let n = terrain_normal.normalized();
+        trace!(?n);
+        // rotor 1: tilts from flat ground to terrain slope — only pitch/roll, no yaw
+        let tilt = if n.dot(Vec3::unit_y()) < -1.0 + 1e-6 {
+            // terrain is exactly upside down — rotate 180° around any horizontal axis
+            Rotor3::from_rotation_between(Vec3::unit_y(), Vec3::unit_x())
+                * Rotor3::from_rotation_between(Vec3::unit_x(), n)
+        } else {
+            Rotor3::from_rotation_between(Vec3::unit_y(), n)
+        };
+        let face_direction = {
+            // rotor 2: spins to face movement direction — only yaw, no pitch/roll
+            let forward = Vec3::new(0.0, 0.0, -1.0);
+            let yaw = if delta_v.dot(forward) < -1.0 + 1e-6 {
+                // moving exactly backwards — rotate 180° around Y
+                Rotor3::from_angle_plane(PI, Bivec3::from_normalized_axis(Vec3::unit_y()))
+            } else {
+                Rotor3::from_rotation_between(forward, delta_v)
+            };
 
-        // Keep horizontal movement constrained to the ground plane.
+            if on_ground { tilt } else { Rotor3::identity() }
+        };
+
         let horizontal_velocity = rigidbody.velocity - n * n.dot(rigidbody.velocity);
-
-        let speed_remaining = (max_speed - horizontal_velocity.length()).clamp(0.0, max_speed);
-
+        let speed_remaining = (max_speed - horizontal_velocity.mag()).clamp(0.0, max_speed);
         let acceleration = 20.0;
 
-        trace!(
-            ?horizontal_velocity,
-            speed_remaining,
-            ?delta_v,
-            ?terrain_normal,
-            terrain_height,
-            on_ground
-        );
-
-        // Apply terrain tilt only when actually on the ground.
-        //
-        // This is intentionally left disabled for now, matching
-        // the original code's commented-out behavior.
-        //
-        // delta_v = if on_ground {
-        //     tilt * delta_v
-        // } else {
-        //     delta_v
-        // };
-
+        trace!(?horizontal_velocity, speed_remaining, ?delta_v);
+        delta_v = if on_ground { tilt * delta_v } else { delta_v };
         delta_v *= speed_remaining * delta_time * acceleration;
-
         trace!(delta_v_final = ?delta_v);
-
         rigidbody.velocity += delta_v;
 
         let rotation_speed = 5.0;
-
-        // transform.rotation = transform
-        //     .rotation
-        //     .slerp(face_direction, rotation_speed * delta_time)
-        //     .normalize();
+        transform.rotation = transform
+            .rotation
+            .slerp(face_direction, rotation_speed * delta_time)
+            .normalized();
     }
-
     if transform.position.y < -50.0 {
         transform.position.y = 20.0;
     }
-
     rigidbody.velocity.y += jump;
-
     #[cfg(debug_assertions)]
     unsafe {
         fp_trap::disable();

@@ -6,10 +6,10 @@ use tracing::{trace, warn};
 use ash::vk;
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use educe::Educe;
-use glam as gl;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme};
 use image::{DynamicImage, EncodableLayout, GenericImage, ImageReader, Rgba};
 use proc_macros::LuaRef;
+use ultraviolet as uv;
 
 use crate::{
     animations::PlaybackMode,
@@ -109,7 +109,7 @@ pub struct Animation {
     #[lua(skip)]
     pub(crate) id: usize,
 }
-pub struct AnimationResources {
+pub(crate) struct AnimationResources {
     // store all skeletons and bones, then flatten to upload to the gpu.
     pub(crate) skeletons: Vec<SkeletonImpl>,
     // use the same indices as the skeletons, with multiple animations per skeleton possible
@@ -118,21 +118,25 @@ pub struct AnimationResources {
     pub(crate) skeleton_transform_handle: SsboHandle,
     pub(crate) skeleton_normal_handle: SsboHandle,
 
-    _allocator: SharedAllocator,
-    _device: Arc<ash::Device>,
+    allocator: SharedAllocator,
+    device: Arc<ash::Device>,
 }
 impl AnimationResources {
     pub(crate) fn write_bones(&mut self, ssbo_registry: &mut SsboRegistry) {
-        let transform_matrices: Vec<gl::Mat4> = self
+        let transform_matrices: Vec<uv::Mat4> = self
             .skeletons
             .iter()
             .flat_map(|x| &x.joints)
             .map(|x| x.global_transform * x.inverse_bind_matrix)
             .collect();
 
-        let normal_matrices: Vec<gl::Mat3> = transform_matrices
+        let normal_matrices: Vec<uv::Mat3> = transform_matrices
             .iter()
-            .map(|x| gl::Mat3::from_mat4(*x).inverse().transpose())
+            .map(|x| {
+                uv::Mat3::new(x.cols[0].xyz(), x.cols[1].xyz(), x.cols[2].xyz())
+                    .inversed()
+                    .transposed()
+            })
             .collect();
 
         write(
@@ -160,8 +164,8 @@ impl AnimationResources {
         memory_allocator: SharedAllocator,
         registry: &mut SsboRegistry,
     ) -> Self {
-        let transform_size = (size_of::<gl::Mat4>() * MAX_SCENE_BONES) as u64;
-        let normal_size = (size_of::<gl::Mat3>() * MAX_SCENE_BONES) as u64;
+        let transform_size = (size_of::<uv::Mat4>() * MAX_SCENE_BONES) as u64;
+        let normal_size = (size_of::<uv::Mat3>() * MAX_SCENE_BONES) as u64;
         let (transform_buffer, mut transform_allocation) = alloc_buffers(
             memory_allocator.clone(),
             1,
@@ -172,10 +176,9 @@ impl AnimationResources {
             gpu_allocator::MemoryLocation::CpuToGpu,
             true,
             // leave data uninitialized, we update it later
-            cast_slice(&[gl::Mat4::IDENTITY]),
+            cast_slice(&[uv::Mat4::identity()]),
             "transform memory",
-        )
-        .unwrap();
+        );
         let (normal_buffer, mut normal_allocation) = alloc_buffers(
             memory_allocator.clone(),
             1,
@@ -186,10 +189,9 @@ impl AnimationResources {
             gpu_allocator::MemoryLocation::CpuToGpu,
             true,
             // leave data uninitialized, we update it later
-            cast_slice(&[gl::Mat3::IDENTITY]),
+            cast_slice(&[uv::Mat3::identity()]),
             "normal memory",
-        )
-        .unwrap();
+        );
         let transform_handle = registry.register_ssbo(SsboBinding {
             buffer: transform_buffer[0],
             allocation: transform_allocation.swap_remove(0),
@@ -208,8 +210,8 @@ impl AnimationResources {
             skeleton_normal_handle: normal_handle,
             skeletons: Vec::new(),
             animations: Vec::new(),
-            _device: device.clone(),
-            _allocator: memory_allocator.clone(),
+            device: device.clone(),
+            allocator: memory_allocator.clone(),
         }
     }
 }
@@ -261,39 +263,39 @@ pub(crate) struct Joint {
     children_indices: Vec<usize>,
 
     // converts from world/model space to bone/joint space
-    pub(crate) inverse_bind_matrix: gl::Mat4,
+    pub(crate) inverse_bind_matrix: uv::Mat4,
 
     // the position relative to the parent, edited by the animation channels
-    pub(crate) position: gl::Vec3,
-    pub(crate) rotation: gl::Quat,
-    pub(crate) scale: gl::Vec3,
+    pub(crate) position: uv::Vec3,
+    pub(crate) rotation: uv::Rotor3,
+    pub(crate) scale: uv::Vec3,
 
-    pub bind_position: gl::Vec3,
-    pub bind_rotation: gl::Quat,
-    pub bind_scale: gl::Vec3,
+    pub bind_position: uv::Vec3,
+    pub bind_rotation: uv::Rotor3,
+    pub bind_scale: uv::Vec3,
 
     // the transform of this joint in world space, accounting for animations
-    pub(crate) global_transform: gl::Mat4,
+    pub(crate) global_transform: uv::Mat4,
 }
 
 impl Joint {
-    fn get_current_local_transform(&self) -> gl::Mat4 {
-        gl::Mat4::from_translation(self.position)
-            * gl::Mat4::from_quat(self.rotation)
-            * gl::Mat4::from_scale(self.scale)
+    fn get_current_local_transform(&self) -> uv::Mat4 {
+        uv::Mat4::from_translation(self.position)
+            * self.rotation.into_matrix().into_homogeneous()
+            * uv::Mat4::from_nonuniform_scale(self.scale)
     }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Keyframes {
-    Translation(Vec<gl::Vec3>),
-    Rotation(Vec<gl::Quat>),
-    Scale(Vec<gl::Vec3>),
+    Translation(Vec<uv::Vec3>),
+    Rotation(Vec<uv::Rotor3>),
+    Scale(Vec<uv::Vec3>),
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct AnimationImpl {
-    _name: String,
+    name: String,
 
     pub(crate) channels: Vec<AnimationChannel>,
 }
@@ -307,7 +309,7 @@ pub(crate) struct AnimationChannel {
 
 fn load_joints(
     skin: &gltf::Skin,
-    buffers: &[gltf::buffer::Data],
+    buffers: &Vec<gltf::buffer::Data>,
 ) -> (Vec<Joint>, HashMap<usize, usize>, HashMap<usize, usize>) {
     let inverse_bind_accessor = skin.inverse_bind_matrices().unwrap();
     let mut gltf_node_to_engine = HashMap::new();
@@ -319,13 +321,13 @@ fn load_joints(
         gltf_node_to_gltf_joint.insert(joint.index(), idx);
     }
 
-    let inverse_bind_matrices: Vec<gl::Mat4> = if let Some(iter) =
+    let inverse_bind_matrices: Vec<uv::Mat4> = if let Some(iter) =
         gltf::accessor::Iter::<[[f32; 4]; 4]>::new(inverse_bind_accessor, |buffer| {
             // map here transforms the option if it exists, basically just data.0
             // without unwrapping
             buffers.get(buffer.index()).map(|data| &data.0[..])
         }) {
-        iter.map(|x| gl::Mat4::from_cols_array_2d(&x)).collect()
+        iter.map(uv::Mat4::from).collect()
     } else {
         panic!("Failed to read inverse bind matrices");
     };
@@ -379,7 +381,7 @@ fn load_joints(
 fn build_hierarchy(
     node: &gltf::Node,
     parent_index: usize,
-    inverse_bind_matrices: &Vec<gl::Mat4>,
+    inverse_bind_matrices: &Vec<uv::Mat4>,
     joints: &mut Vec<Joint>,
     gltf_node_to_engine: &mut HashMap<usize, usize>,
     gltf_joint_to_engine: &mut HashMap<usize, usize>,
@@ -405,11 +407,11 @@ fn build_hierarchy(
     let (position, rotation, scale) = node.transform().decomposed();
     joints.push(Joint {
         position: position.into(),
-        rotation: gl::Quat::from_array(rotation),
+        rotation: uv::Rotor3::from_quaternion_array(rotation),
         scale: scale.into(),
 
         bind_position: position.into(),
-        bind_rotation: gl::Quat::from_array(rotation),
+        bind_rotation: uv::Rotor3::from_quaternion_array(rotation),
         bind_scale: scale.into(),
 
         // needs to be filled later
@@ -420,7 +422,7 @@ fn build_hierarchy(
         // needs to be set later
         parent_index,
         // this will be updated by update_global_transforms
-        global_transform: gl::Mat4::IDENTITY,
+        global_transform: uv::Mat4::identity(),
     });
 
     for child in node.children() {
@@ -491,19 +493,19 @@ pub trait IsVertex {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, Default)]
 pub struct Vertex {
-    pub position: gl::Vec3,
-    pub normal: gl::Vec3,
-    pub uv: gl::Vec2,
+    pub position: uv::Vec3,
+    pub normal: uv::Vec3,
+    pub uv: uv::Vec2,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, Default)]
 pub struct AnimatedVertex {
-    pub position: gl::Vec3,
-    pub normal: gl::Vec3,
-    pub gl: gl::Vec2,
+    pub position: uv::Vec3,
+    pub normal: uv::Vec3,
+    pub uv: uv::Vec2,
     pub bone_indices: [u32; 4],
-    pub bone_weights: gl::Vec4,
+    pub bone_weights: uv::Vec4,
 }
 
 impl IsVertex for AnimatedVertex {
@@ -526,7 +528,7 @@ impl IsVertex for AnimatedVertex {
                 format: vk::Format::R32G32B32_SFLOAT,
                 offset: 0xC,
             },
-            // gl
+            // uv
             vk::VertexInputAttributeDescription {
                 location: 2,
                 binding: 0,
@@ -568,7 +570,7 @@ impl IsVertex for Vertex {
                 format: vk::Format::R32G32B32_SFLOAT,
                 offset: 0xC,
             },
-            // gl
+            // uv
             vk::VertexInputAttributeDescription {
                 location: 2,
                 binding: 0,
@@ -611,7 +613,7 @@ pub struct GpuMesh {
     pub vertex_alloc: Allocation,
     pub index_count: u32,
     pub vertex_type: VertexType,
-    pub positions: Vec<gl::Vec4>,
+    pub positions: Vec<uv::Vec4>,
     pub indices: Vec<u32>,
     device: Arc<ash::Device>,
     allocator: SharedAllocator,
@@ -675,8 +677,7 @@ impl LinearAllocator {
             true,
             &vec![0u8; capacity as usize],
             "linear allocator",
-        )
-        .unwrap();
+        );
         Self {
             buffer: buffers.0.swap_remove(0),
             memory: buffers.1.swap_remove(0),
@@ -728,8 +729,7 @@ impl LinearAllocator {
             true,
             &vec![0u8; new_capacity as usize],
             "linear allocator",
-        )
-        .unwrap();
+        );
         unsafe {
             self.device.destroy_buffer(self.buffer, None);
         }
@@ -752,8 +752,7 @@ impl LinearAllocator {
             true,
             &vec![0u8; new_capacity as usize],
             "linear allocator",
-        )
-        .unwrap();
+        );
         let old_buffer = std::mem::replace(&mut self.buffer, buffers.0.remove(0));
         let old_memory = std::mem::replace(&mut self.memory, buffers.1.remove(0));
         self.pending_free = Some((old_buffer, old_memory));
@@ -816,23 +815,23 @@ pub fn write<T: Pod + Zeroable>(from: &[T], to: &mut [u8], offset: usize) {
 
 impl AnimatedVertex {
     pub fn new(
-        postion: gl::Vec3,
-        normal: gl::Vec3,
-        gl: gl::Vec2,
-        bone_weights: gl::Vec4,
+        postion: uv::Vec3,
+        normal: uv::Vec3,
+        uv: uv::Vec2,
+        bone_weights: uv::Vec4,
         bone_indices: [u32; 4],
     ) -> Self {
         Self {
             position: postion,
             normal,
-            gl,
+            uv,
             bone_weights,
             bone_indices,
         }
     }
 }
 impl Vertex {
-    pub fn new(postion: gl::Vec3, normal: gl::Vec3, uv: gl::Vec2) -> Self {
+    pub fn new(postion: uv::Vec3, normal: uv::Vec3, uv: uv::Vec2) -> Self {
         Self {
             position: postion,
             normal,
@@ -879,7 +878,7 @@ impl ResourceManager {
     pub fn load_animations(
         &mut self,
         document: &gltf::Document,
-        buffers: &[gltf::buffer::Data],
+        buffers: &Vec<gltf::buffer::Data>,
     ) -> (Animated, HashMap<usize, usize>) {
         assert_eq!(document.skins().len(), 1);
 
@@ -913,17 +912,19 @@ impl ResourceManager {
                     match outputs {
                         gltf::animation::util::ReadOutputs::Translations(translations) => {
                             let translations_vec: Vec<_> =
-                                translations.map(gl::Vec3::from).collect();
+                                translations.map(uv::Vec3::from).collect();
                             assert_eq!(translations_vec.len(), timestamps.len());
                             Keyframes::Translation(translations_vec)
                         }
                         gltf::animation::util::ReadOutputs::Rotations(rotations) => {
-                            let rotations_vec =
-                                rotations.into_f32().map(gl::Quat::from_array).collect();
+                            let rotations_vec = rotations
+                                .into_f32()
+                                .map(uv::Rotor3::from_quaternion_array)
+                                .collect();
                             Keyframes::Rotation(rotations_vec)
                         }
                         gltf::animation::util::ReadOutputs::Scales(scales) => {
-                            let scales_vec = scales.map(gl::Vec3::from).collect();
+                            let scales_vec = scales.map(uv::Vec3::from).collect();
                             Keyframes::Scale(scales_vec)
                         }
                         gltf::animation::util::ReadOutputs::MorphTargetWeights(_) => {
@@ -943,7 +944,7 @@ impl ResourceManager {
                 })
             }
             animation_clips.push(AnimationImpl {
-                _name: animation.name().unwrap_or("no name").to_string(),
+                name: animation.name().unwrap_or("no name").to_string(),
                 channels: animation_channels,
             });
         }
@@ -961,7 +962,7 @@ impl ResourceManager {
         self.animation_resources.skeletons.push(skeleton);
         self.animation_resources.animations.push(animation_clips);
 
-        let transform_matrices: Vec<gl::Mat4> = self
+        let transform_matrices: Vec<uv::Mat4> = self
             .animation_resources
             .skeletons
             .iter()
@@ -969,9 +970,13 @@ impl ResourceManager {
             .map(|x| x.global_transform * x.inverse_bind_matrix)
             .collect();
 
-        let normal_matrices: Vec<gl::Mat3> = transform_matrices
+        let normal_matrices: Vec<uv::Mat3> = transform_matrices
             .iter()
-            .map(|x| gl::Mat3::from_mat4(*x).inverse().transpose())
+            .map(|x| {
+                uv::Mat3::new(x.cols[0].xyz(), x.cols[1].xyz(), x.cols[2].xyz())
+                    .inversed()
+                    .transposed()
+            })
             .collect();
 
         write(
@@ -1111,7 +1116,7 @@ impl ResourceManager {
 
     fn load_static_mesh(
         primative: &gltf::Primitive,
-        buffers: &[gltf::buffer::Data],
+        buffers: &Vec<gltf::buffer::Data>,
         allocator: SharedAllocator,
         device: Arc<ash::Device>,
     ) -> GpuMesh {
@@ -1125,10 +1130,10 @@ impl ResourceManager {
         let vertices: Vec<_> = positions
             .zip(normals)
             .zip(tex_coords)
-            .map(|((position, normal), gl)| Vertex {
+            .map(|((position, normal), uv)| Vertex {
                 position: position.into(),
                 normal: normal.into(),
-                uv: gl.into(),
+                uv: uv.into(),
             })
             .collect();
 
@@ -1143,8 +1148,7 @@ impl ResourceManager {
             true,
             bytemuck::cast_slice(vertices.as_ref()),
             "vertex buffer",
-        )
-        .unwrap();
+        );
 
         let (index_buffer, mut index_alloc) = alloc_buffers(
             allocator.clone(),
@@ -1157,11 +1161,13 @@ impl ResourceManager {
             true,
             bytemuck::cast_slice(indices.as_ref()),
             "index buffer",
-        )
-        .unwrap();
+        );
 
         GpuMesh {
-            positions: vertices.iter().map(|x| x.position.extend(1.0)).collect(),
+            positions: vertices
+                .iter()
+                .map(|x| x.position.into_homogeneous_point())
+                .collect(),
             index_count: indices.len() as u32,
             indices,
             index_alloc: index_alloc.remove(0),
@@ -1176,7 +1182,7 @@ impl ResourceManager {
 
     fn load_animated_mesh(
         primative: &gltf::Primitive,
-        buffers: &[gltf::buffer::Data],
+        buffers: &Vec<gltf::buffer::Data>,
         allocator: SharedAllocator,
         device: Arc<ash::Device>,
         gltf_joint_to_engine: &HashMap<usize, usize>,
@@ -1207,10 +1213,10 @@ impl ResourceManager {
             .zip(bone_weights)
             .zip(translated_bone_indices)
             .map(
-                |((((position, normal), gl), bone_weights), bone_indices)| AnimatedVertex {
+                |((((position, normal), uv), bone_weights), bone_indices)| AnimatedVertex {
                     position: position.into(),
                     normal: normal.into(),
-                    gl: gl.into(),
+                    uv: uv.into(),
                     bone_weights: bone_weights.into(),
                     bone_indices,
                 },
@@ -1228,8 +1234,7 @@ impl ResourceManager {
             true,
             bytemuck::cast_slice(vertices.as_ref()),
             "vertex buffer",
-        )
-        .unwrap();
+        );
 
         let (index_buffer, mut index_alloc) = alloc_buffers(
             allocator.clone(),
@@ -1242,11 +1247,13 @@ impl ResourceManager {
             true,
             bytemuck::cast_slice(indices.as_ref()),
             "index buffer",
-        )
-        .unwrap();
+        );
 
         GpuMesh {
-            positions: vertices.iter().map(|x| x.position.extend(1.0)).collect(),
+            positions: vertices
+                .iter()
+                .map(|x| x.position.into_homogeneous_point())
+                .collect(),
             index_count: indices.len() as u32,
             indices,
             index_alloc: index_alloc.remove(0),
@@ -1333,7 +1340,7 @@ impl GpuTexture {
         staging_mem
             .mapped_slice_mut()
             .unwrap()
-            .write_all(image.as_bytes())
+            .write(image.as_bytes())
             .unwrap();
 
         let subresource_range = vk::ImageSubresourceRange {
@@ -1528,7 +1535,7 @@ impl GpuTexture {
         staging_mem
             .mapped_slice_mut()
             .unwrap()
-            .write_all(&image_bytes)
+            .write(&image_bytes)
             .unwrap();
 
         let subresource_range = vk::ImageSubresourceRange {
