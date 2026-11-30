@@ -13,7 +13,6 @@ use bytemuck::bytes_of;
 use educe::Educe;
 use egui::TextBuffer;
 use rspirv_reflect::{self as rr, Reflection};
-use tracing::trace;
 use ultraviolet::{Vec3, Vec4};
 
 use crate::core::TerrainMap;
@@ -26,10 +25,10 @@ use crate::renderers::world::rendergraph::{ImageDesc, ImageId, ImageVersion, Ren
 use crate::resources::{
     Animated, AnimatedVertex, IsVertex, ResourceManager, SsboBinding, SsboHandle, Vertex,
 };
-use crate::resources::{Material, Mesh, Skybox};
+use crate::resources::{Material, Mesh};
 use crate::ubo::{
     CameraInverseUBO, CameraUBO, DirectionalLightUBO, LightDataUBO, MaterialUBO, MeshInfo,
-    ModelUBO, PointLightUBO, RadianceConfigUBO, RadianceInfoUBO, TerrainUBO,
+    ModelUBO, RadianceConfigUBO, RadianceInfoUBO, TerrainUBO,
 };
 use crate::vulkan::SharedAllocator;
 use crate::{
@@ -377,7 +376,7 @@ pub fn create_builtin_graphics_pipelines(
         },
         ..geometry_desc.clone()
     };
-    let skybox_desc = GraphicsPipelineDesc {
+    let _skybox_desc = GraphicsPipelineDesc {
         color_blend_state: ColorBlendState {
             logic_op: None,
             attachments: vec![
@@ -500,8 +499,8 @@ pub fn create_builtin_graphics_pipelines(
     let ambient_layout = register(ambient, ambient_data.1, ambient_data.2);
     let tonemap_layout = register(tonemap, tonemap_data.1, tonemap_data.2);
     let directional_layout = register(directional, directional_data.1, directional_data.2);
-    let point_layout = register(point, point_data.1, point_data.2);
-    let skybox_layout = register(skybox, skybox_data.1, skybox_data.2);
+    let _point_layout = register(point, point_data.1, point_data.2);
+    let _skybox_layout = register(skybox, skybox_data.1, skybox_data.2);
 
     let mut register_comp = |handle: PipelineHandle,
                              comp: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>|

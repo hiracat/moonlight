@@ -15,7 +15,7 @@ use gpu_allocator::vulkan::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::{io::Write, ptr};
-use tracing::{instrument, trace};
+use tracing::instrument;
 
 pub const FRAMES_IN_FLIGHT: usize = 2;
 

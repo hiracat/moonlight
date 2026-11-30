@@ -9,7 +9,6 @@ use std::{
     marker::PhantomData,
     mem::offset_of,
     slice,
-    time::Instant,
 };
 
 use proc_macros::LuaVal;
