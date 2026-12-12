@@ -4,6 +4,7 @@ use tracing::info;
 use ash::vk;
 use image::{ImageBuffer, Luma};
 use proc_macros::LuaRef;
+use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 use ultraviolet::Vec3;
 use winit::{
     application::ApplicationHandler,

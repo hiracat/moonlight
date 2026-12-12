@@ -154,10 +154,9 @@ void main() {
         sky = lights.sky.sun_color.xyz;
     }
     if (!hit_geometry) {
-        f_color = vec4(sky, 1.0);
+        f_color = vec4(1.0, 0.0, 1.0, 1.0);
         return;
     }
-
     // only geometry pixels reach here
 
     vec3 local_pos   = position - info.start_position.xyz;

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
-use std::ffi::{self, c_void};
+use std::ffi::{self, CString, c_void};
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::{fs, marker};
 use std::{
@@ -8,10 +9,11 @@ use std::{
     ptr,
 };
 
-use ash::vk;
+use ash::vk::{self, ShaderStageFlags};
 use bytemuck::bytes_of;
 use educe::Educe;
 use egui::TextBuffer;
+use rspirv_reflect::rspirv::dr::Instruction;
 use rspirv_reflect::{self as rr, Reflection};
 use ultraviolet::{Vec3, Vec4};
 
@@ -23,7 +25,7 @@ use crate::renderers::world::draw::{
 };
 use crate::renderers::world::rendergraph::{ImageDesc, ImageId, ImageVersion, RenderGraph};
 use crate::resources::{
-    Animated, AnimatedVertex, IsVertex, ResourceManager, SsboBinding, SsboHandle, Vertex,
+    Animated, AnimatedVertex, IsVertex, ResourceManager, Skybox, SsboBinding, SsboHandle, Vertex,
 };
 use crate::resources::{Material, Mesh};
 use crate::ubo::{
@@ -376,7 +378,7 @@ pub fn create_builtin_graphics_pipelines(
         },
         ..geometry_desc.clone()
     };
-    let _skybox_desc = GraphicsPipelineDesc {
+    let skybox_desc = GraphicsPipelineDesc {
         color_blend_state: ColorBlendState {
             logic_op: None,
             attachments: vec![
@@ -398,50 +400,51 @@ pub fn create_builtin_graphics_pipelines(
     };
 
     // --- reflect shaders ---
-    let static_geometry_data = get_pipeline_data(
+    let static_geometry_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/static_geometry.vert.spv"),
         Path::new("shaders/geometry.frag.spv"),
     );
-    let animated_geometry_data = get_pipeline_data(
+    let animated_geometry_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/animated_geometry.vert.spv"),
         Path::new("shaders/geometry.frag.spv"),
     );
-    let clipped_geometry_data = get_pipeline_data(
+    let clipped_geometry_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/static_geometry.vert.spv"),
         Path::new("shaders/clipped_geometry.frag.spv"),
     );
-    let terrain_data = get_pipeline_data(
+    let terrain_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/terrain.vert.spv"),
         Path::new("shaders/terrain.frag.spv"),
     );
-    let ambient_data = get_pipeline_data(
+    let ambient_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/ambient.vert.spv"),
         Path::new("shaders/ambient.frag.spv"),
     );
-    let tonemap_data = get_pipeline_data(
+    let tonemap_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/tonemap.vert.spv"),
         Path::new("shaders/tonemap.frag.spv"),
     );
-    let directional_data = get_pipeline_data(
+    let directional_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/directional.vert.spv"),
         Path::new("shaders/directional.frag.spv"),
     );
-    let point_data = get_pipeline_data(
+    let point_data = get_pipeline_data_glsl(
         device.clone(),
         Path::new("shaders/point.vert.spv"),
         Path::new("shaders/point.frag.spv"),
     );
-    let skybox_data = get_pipeline_data(
+
+    let skybox_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/skybox.vert.spv"),
-        Path::new("shaders/skybox.frag.spv"),
+        Path::new("shaders/skybox.spv"),
+        &["vertMain", "fragMain"],
     );
     let invert_data = get_compute_data(device.clone(), Path::new("shaders/invert_color.comp.spv"));
     let radiance_data = get_compute_data(
@@ -500,7 +503,7 @@ pub fn create_builtin_graphics_pipelines(
     let tonemap_layout = register(tonemap, tonemap_data.1, tonemap_data.2);
     let directional_layout = register(directional, directional_data.1, directional_data.2);
     let _point_layout = register(point, point_data.1, point_data.2);
-    let _skybox_layout = register(skybox, skybox_data.1, skybox_data.2);
+    let skybox_layout = register(skybox, skybox_data.1.clone(), skybox_data.1.clone());
 
     let mut register_comp = |handle: PipelineHandle,
                              comp: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>|
@@ -966,45 +969,45 @@ pub fn create_builtin_graphics_pipelines(
     //     ),
     // );
 
-    // pipeline_manager.add_pipeline(
-    //     skybox,
-    //     &skybox_desc,
-    //     &skybox_data.0,
-    //     skybox_layout,
-    //     Box::new(
-    //         |world: &mut World,
-    //          _resource_manager: &mut ResourceManager,
-    //          descriptor_manager: &mut DescriptorManager,
-    //          handle: PipelineHandle,
-    //          _extent| {
-    //             let cubemap = *world.get_resource::<Skybox>().unwrap();
-    //             let camera = world.get_resource::<Camera>().unwrap();
-    //
-    //             let camera_handle = descriptor_manager.request_bind(
-    //                 handle,
-    //                 0,
-    //                 0,
-    //                 BindingData::Uniform {
-    //                     data: bytes_of(&CameraInverseUBO::from(camera)).to_vec(),
-    //                 },
-    //             );
-    //             let cubemap_handle = descriptor_manager.request_bind(
-    //                 handle,
-    //                 1,
-    //                 0,
-    //                 BindingData::Texture {
-    //                     texture: cubemap.material.albedo,
-    //                 },
-    //             );
-    //
-    //             let jobs = vec![DrawJob {
-    //                 mesh: DrawStyle::VertexCount(3),
-    //                 descriptor_sets: vec![camera_handle, cubemap_handle],
-    //             }];
-    //             PipelineJob::Graphics(jobs)
-    //         },
-    //     ),
-    // );
+    pipeline_manager.add_pipeline(
+        skybox,
+        &skybox_desc,
+        &skybox_data.0,
+        skybox_layout,
+        Box::new(
+            |world: &mut World,
+             _resource_manager: &mut ResourceManager,
+             descriptor_manager: &mut DescriptorManager,
+             handle: PipelineHandle,
+             _extent| {
+                let cubemap = *world.get_resource::<Skybox>().unwrap();
+                let camera = world.get_resource::<Camera>().unwrap();
+
+                let camera_handle = descriptor_manager.request_bind(
+                    handle,
+                    0,
+                    0,
+                    BindingData::Uniform {
+                        data: bytes_of(&CameraInverseUBO::from(camera)).to_vec(),
+                    },
+                );
+                let cubemap_handle = descriptor_manager.request_bind(
+                    handle,
+                    1,
+                    0,
+                    BindingData::Texture {
+                        texture: cubemap.material.albedo,
+                    },
+                );
+
+                let jobs = vec![DrawJob {
+                    mesh: DrawStyle::VertexCount(3),
+                    descriptor_sets: vec![camera_handle, cubemap_handle],
+                }];
+                PipelineJob::Graphics(jobs)
+            },
+        ),
+    );
 
     let graph = graph
         .add_pipeline("static_geometry")
@@ -1609,6 +1612,13 @@ pub fn create_builtin_graphics_pipelines(
         .reads(&cascade_images[0])
         .writes(&mut hdr_color)
         .build();
+    let graph = graph
+        .add_pipeline("skybox")
+        .pipeline(skybox)
+        .reads(&hdr_color)
+        .writes(&mut final_color)
+        .reads_depth(&depth)
+        .build();
 
     let graph = graph
         .add_pipeline("tonemap")
@@ -1634,13 +1644,6 @@ pub fn create_builtin_graphics_pipelines(
     //     .reads(&position)
     //     .reads_depth(&depth)
     //     .writes(&mut final_color)
-    //     .build();
-
-    // let graph = graph
-    //     .add_pipeline("skybox")
-    //     .pipeline(skybox)
-    //     .writes(&mut final_color)
-    //     .reads_depth(&depth)
     //     .build();
 
     (
@@ -2014,15 +2017,56 @@ pub fn create_compute_pipeline(
     }
 }
 
-pub fn get_pipeline_data(
-    device: Arc<ash::Device>,
-    vertex_path: &path::Path,
-    fragment_path: &path::Path,
-) -> (
+pub struct GetPipelineDataResult(
     Vec<ShaderStage>,
     BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
     BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
-) {
+);
+
+pub struct GetPipelineDataSlangResult(
+    Vec<ShaderStage>,
+    BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
+);
+
+pub fn get_pipeline_data_slang(
+    device: Arc<ash::Device>,
+    shader_path: &path::Path,
+    entry_names: &[&str],
+) -> GetPipelineDataSlangResult {
+    let (shader_code, shader_reflection) = load_path_data(shader_path);
+
+    let module_create_info = vk::ShaderModuleCreateInfo {
+        p_code: shader_code.as_ptr(),
+        code_size: shader_code.len() * 4,
+        ..Default::default()
+    };
+
+    let mut stages = Vec::new();
+
+    for name in entry_names {
+        let vertex_module = unsafe {
+            device
+                .create_shader_module(&module_create_info, None)
+                .unwrap()
+        };
+        let stage = ShaderStage {
+            shader: vertex_module,
+            kind: get_shader_kind(&shader_reflection, name),
+            entry_point: CString::from_str(name).unwrap(),
+            specalization_info: None,
+            device: device.clone(),
+        };
+        stages.push(stage);
+    }
+    let stage_descriptor_sets = shader_reflection.get_descriptor_sets().unwrap();
+
+    GetPipelineDataSlangResult(stages, stage_descriptor_sets)
+}
+pub fn get_pipeline_data_glsl(
+    device: Arc<ash::Device>,
+    vertex_path: &path::Path,
+    fragment_path: &path::Path,
+) -> GetPipelineDataResult {
     let (vertex_code, vertex_reflection) = load_path_data(vertex_path);
     let (fragment_code, fragment_reflection) = load_path_data(fragment_path);
 
@@ -2049,8 +2093,8 @@ pub fn get_pipeline_data(
     };
     let vertex_stage = ShaderStage {
         shader: vertex_module,
-        kind: get_shader_kind(&vertex_reflection),
-        entry_point: get_entry_name(&vertex_reflection),
+        kind: get_shader_kind(&vertex_reflection, "main"),
+        entry_point: CString::from_str("main").unwrap(),
         specalization_info: None,
         device: device.clone(),
     };
@@ -2067,8 +2111,8 @@ pub fn get_pipeline_data(
     };
     let fragment_stage = ShaderStage {
         shader: fragment_module,
-        kind: get_shader_kind(&fragment_reflection),
-        entry_point: get_entry_name(&fragment_reflection),
+        kind: get_shader_kind(&fragment_reflection, "main"),
+        entry_point: CString::from_str("main").unwrap(),
         specalization_info: None,
         device: device.clone(),
     };
@@ -2076,7 +2120,7 @@ pub fn get_pipeline_data(
     let vertex_descriptor_sets = vertex_reflection.get_descriptor_sets().unwrap();
     let fragment_descriptor_sets = fragment_reflection.get_descriptor_sets().unwrap();
 
-    (
+    GetPipelineDataResult(
         vec![vertex_stage, fragment_stage],
         vertex_descriptor_sets,
         fragment_descriptor_sets,
@@ -2109,7 +2153,7 @@ pub fn get_compute_data(
     let compute_stage = ShaderStage {
         shader: compute_module,
         kind: vk::ShaderStageFlags::COMPUTE,
-        entry_point: get_entry_name(&compute_reflection),
+        entry_point: CString::from_str("main").unwrap(),
         specalization_info: None,
         device: device.clone(),
     };
@@ -2156,8 +2200,8 @@ pub fn create_pipeline_layout_from_vert_frag(
     };
     let vertex_stage = ShaderStage {
         shader: vertex_module,
-        kind: get_shader_kind(&vertex_reflection),
-        entry_point: get_entry_name(&vertex_reflection),
+        kind: ShaderStageFlags::VERTEX,
+        entry_point: CString::from_str("main").unwrap(),
         specalization_info: None,
         device: device.clone(),
     };
@@ -2174,8 +2218,8 @@ pub fn create_pipeline_layout_from_vert_frag(
     };
     let fragment_stage = ShaderStage {
         shader: fragment_module,
-        kind: get_shader_kind(&fragment_reflection),
-        entry_point: get_entry_name(&fragment_reflection),
+        kind: ShaderStageFlags::FRAGMENT,
+        entry_point: CString::from_str("main").unwrap(),
         specalization_info: None,
         device: device.clone(),
     };
@@ -2302,10 +2346,16 @@ pub fn create_pipeline_layout_from_vert_frag(
 
 fn load_path_data(path: &path::Path) -> (Vec<u32>, Reflection) {
     let out_dir = PathBuf::from(env!("OUT_DIR"));
-    let bytes = fs::read(out_dir.join(path))
-        .unwrap_or_else(|_| panic!("failed to read file: {}", &path.to_string_lossy().as_str()));
+    let bytes = fs::read(out_dir.join(path)).unwrap_or_else(|_| {
+        panic!(
+            "failed to read file: {}",
+            path.canonicalize().unwrap().to_string_lossy().as_str()
+        )
+    });
     let code: Vec<u32> = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
     let reflect_path = path.with_extension("reflect.spv");
@@ -2313,14 +2363,19 @@ fn load_path_data(path: &path::Path) -> (Vec<u32>, Reflection) {
     let reflection = rr::Reflection::new_from_spirv(&reflect_bytes).unwrap();
     (code, reflection)
 }
-fn get_entry_name(reflection: &Reflection) -> ffi::CString {
-    let entry_point_name =
-        reflection.0.entry_points[0].operands[ASM_ENTRY_POINT_NAME_IDX].unwrap_literal_string();
+fn get_entry_name(reflection: &Instruction) -> ffi::CString {
+    let entry_point_name = reflection.operands[ASM_ENTRY_POINT_NAME_IDX].unwrap_literal_string();
 
     ffi::CString::new(entry_point_name).unwrap()
 }
-fn get_shader_kind(reflection: &Reflection) -> vk::ShaderStageFlags {
-    let raw_stage = reflection.0.entry_points[0].operands[ASM_ENTRY_POINT_EXECUTION_MODEL_IDX]
+fn get_shader_kind(reflection: &Reflection, entry_name: &str) -> vk::ShaderStageFlags {
+    let raw_stage = reflection
+        .0
+        .entry_points
+        .iter()
+        .find(|x| get_entry_name(x).to_string_lossy() == entry_name)
+        .unwrap()
+        .operands[ASM_ENTRY_POINT_EXECUTION_MODEL_IDX]
         .unwrap_execution_model();
 
     vk::ShaderStageFlags::from_raw(0b1 << (raw_stage as u32))

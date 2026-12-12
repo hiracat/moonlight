@@ -5,6 +5,7 @@ use proc_macros::LuaVal;
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
+use tracing_subscriber::filter::Directive;
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::reload;
 use ultraviolet::Bivec3;
@@ -39,7 +40,7 @@ struct CameraOffset {
     offset: Vec3,
 }
 fn init_tracing() {
-    let filter = EnvFilter::new("trace");
+    let filter = EnvFilter::new("trace").add_directive("calloop=error".parse().unwrap());
 
     let (filter_layer, handle) = reload::Layer::new(filter);
 
