@@ -4,7 +4,6 @@ struct VOut
     float2 uv;
 }
 
-
 [shader("vertex")]
 VOut vertMain(uint index : SV_VertexID) {
     static const float2 positions[3] = {

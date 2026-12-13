@@ -425,10 +425,10 @@ pub fn create_builtin_graphics_pipelines(
         Path::new("shaders/ambient.vert.spv"),
         Path::new("shaders/ambient.frag.spv"),
     );
-    let tonemap_data = get_pipeline_data_glsl(
+    let tonemap_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/tonemap.vert.spv"),
-        Path::new("shaders/tonemap.frag.spv"),
+        Path::new("shaders/tonemap.spv"),
+        &["vertMain", "fragMain"],
     );
     let directional_data = get_pipeline_data_glsl(
         device.clone(),
@@ -500,7 +500,7 @@ pub fn create_builtin_graphics_pipelines(
     );
     let terrain_layout = register(terrain, terrain_data.1, terrain_data.2);
     let ambient_layout = register(ambient, ambient_data.1, ambient_data.2);
-    let tonemap_layout = register(tonemap, tonemap_data.1, tonemap_data.2);
+    let tonemap_layout = register(tonemap, tonemap_data.1.clone(), tonemap_data.1.clone());
     let directional_layout = register(directional, directional_data.1, directional_data.2);
     let _point_layout = register(point, point_data.1, point_data.2);
     let skybox_layout = register(skybox, skybox_data.1.clone(), skybox_data.1.clone());
@@ -2374,7 +2374,7 @@ fn get_shader_kind(reflection: &Reflection, entry_name: &str) -> vk::ShaderStage
         .entry_points
         .iter()
         .find(|x| get_entry_name(x).to_string_lossy() == entry_name)
-        .unwrap()
+        .unwrap_or_else(|| panic!("failed to find entry point {} in shader ", entry_name))
         .operands[ASM_ENTRY_POINT_EXECUTION_MODEL_IDX]
         .unwrap_execution_model();
 

@@ -40,22 +40,27 @@ struct CameraOffset {
     offset: Vec3,
 }
 fn init_tracing() {
+    tracing_log::LogTracer::builder()
+        .ignore_crate("calloop")
+        .init()
+        .ok();
     let filter = EnvFilter::new("trace").add_directive("calloop=error".parse().unwrap());
 
     let (filter_layer, handle) = reload::Layer::new(filter);
 
     let fmt_layer = fmt::layer().with_span_events(FmtSpan::CLOSE);
 
-    tracing_subscriber::registry()
+    let subscriber = tracing_subscriber::registry()
         .with(fmt_layer)
-        .with(filter_layer)
-        .init();
+        .with(filter_layer);
+    tracing::subscriber::set_global_default(subscriber).unwrap();
 
     FILTER_HANDLE.set(handle).ok();
 }
 
 pub fn setup_game() -> App {
     init_tracing();
+
     let mut app = App::new("data/scripts/main.lua");
     app.game.on_start.push(System::Rust(start));
     app.game.on_update.push(System::Rust(game_update));
@@ -118,10 +123,9 @@ fn start(world: &mut World, engine: &mut Engine) {
     let ambient = AmbientLight::create(Vec3::new(1.0, 1.0, 0.8), 0.35);
 
     let heightmap = TerrainMap {
-        map: engine.resource_manager.create_texture(
-            "data/simple_heightmap.exr",
-            resources::TextureFormat::HeightF32,
-        ),
+        map: engine
+            .resource_manager
+            .create_texture("data/heightmap.exr", resources::TextureFormat::HeightF32),
         cpu_map: ImageReader::open("data/simple_heightmap.exr")
             .unwrap()
             .decode()
