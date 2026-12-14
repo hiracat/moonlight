@@ -51,6 +51,7 @@ fn compile_slang(path: &Path) {
             .args(extra_flags)
             .args([
                 "-fvk-use-entrypoint-name",
+                "-matrix-layout-column-major",
                 "-target",
                 "spirv",
                 "-profile",
