@@ -45,6 +45,7 @@ fn compile_slang(path: &Path) {
         let result = Command::new("slangc")
             .args(extra_flags)
             .args([
+                "-fvk-use-entrypoint-name",
                 "-target",
                 "spirv",
                 "-profile",

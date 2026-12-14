@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::{self, CString, c_void};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::{fs, marker};
 use std::{
     path::{self, Path},
@@ -434,10 +434,10 @@ pub fn create_builtin_graphics_pipelines(
         Path::new("shaders/directional.vert.spv"),
         Path::new("shaders/directional.frag.spv"),
     );
-    let point_data = get_pipeline_data_glsl(
+    let point_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/point.vert.spv"),
-        Path::new("shaders/point.frag.spv"),
+        Path::new("shaders/point.spv"),
+        &["vertMain", "fragMain"],
     );
 
     let skybox_data = get_pipeline_data_slang(
@@ -445,7 +445,11 @@ pub fn create_builtin_graphics_pipelines(
         Path::new("shaders/skybox.spv"),
         &["vertMain", "fragMain"],
     );
-    let invert_data = get_compute_data(device.clone(), Path::new("shaders/invert_color.comp.spv"));
+    let invert_data = get_pipeline_data_slang(
+        device.clone(),
+        Path::new("shaders/invert_color.spv"),
+        &["compMain"],
+    );
     let radiance_data = get_compute_data(
         device.clone(),
         Path::new("shaders/compute_cascade.comp.spv"),
@@ -500,7 +504,7 @@ pub fn create_builtin_graphics_pipelines(
     let ambient_layout = register(ambient, ambient_data.1, ambient_data.2);
     let tonemap_layout = register(tonemap, tonemap_data.1.clone(), tonemap_data.1.clone());
     let directional_layout = register(directional, directional_data.1, directional_data.2);
-    let _point_layout = register(point, point_data.1, point_data.2);
+    let _point_layout = register(point, point_data.1.clone(), point_data.1.clone());
     let skybox_layout = register(skybox, skybox_data.1.clone(), skybox_data.1.clone());
 
     let mut register_comp = |handle: PipelineHandle,
@@ -826,7 +830,7 @@ pub fn create_builtin_graphics_pipelines(
     );
     pipeline_manager.add_compute_pipeline(
         invert_comp,
-        &invert_data.0,
+        &invert_data.0[0],
         invert_layout,
         Box::new(
             move |_world: &mut World,
@@ -1042,11 +1046,6 @@ pub fn create_builtin_graphics_pipelines(
         .writes(&mut position)
         .writes_depth(&mut depth)
         .build();
-    // let mut graph = graph
-    //     .add_pipeline("invert")
-    //     .pipeline(invert_comp)
-    //     .read_writes(&mut albedo)
-    //     .build();
 
     let mut radiance_config = RadianceConfig {
         grid_origin: Vec3::new(0.0, 46.0, 0.0),
@@ -1624,6 +1623,11 @@ pub fn create_builtin_graphics_pipelines(
         .build();
 
     let graph = graph
+        .add_pipeline("invert")
+        .pipeline(invert_comp)
+        .read_writes(&mut albedo)
+        .build();
+    let graph = graph
         .add_pipeline("tonemap")
         .pipeline(tonemap)
         .reads(&hdr_color)
@@ -2048,6 +2052,17 @@ pub fn get_pipeline_data_slang(
     let mut stages = Vec::new();
 
     for name in entry_names {
+        tracing::trace!(
+            "getting shader entry {} at {} with entry names {:?}",
+            name,
+            shader_path.to_string_lossy(),
+            shader_reflection
+                .0
+                .entry_points
+                .iter()
+                .map(|x| get_entry_name(x).to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        );
         let vertex_module = unsafe {
             device
                 .create_shader_module(&module_create_info, None)
