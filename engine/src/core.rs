@@ -778,11 +778,10 @@ impl ApplicationHandler for App {
             .request_redraw();
     }
 
-    #[allow(unused_variables)]
     fn device_event(
         &mut self,
-        event_loop: &ActiveEventLoop,
-        device_id: winit::event::DeviceId,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
         event: DeviceEvent,
     ) {
         #[allow(clippy::cast_possible_truncation)]
