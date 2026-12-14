@@ -124,7 +124,7 @@ fn start(world: &mut World, engine: &mut Engine) {
         map: engine
             .resource_manager
             .create_texture("data/heightmap.exr", resources::TextureFormat::HeightF32),
-        cpu_map: ImageReader::open("data/simple_heightmap.exr")
+        cpu_map: ImageReader::open("data/heightmap.exr")
             .unwrap()
             .decode()
             .unwrap()

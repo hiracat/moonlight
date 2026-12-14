@@ -485,7 +485,7 @@ pub enum VertexType {
     Animated,
 }
 
-pub trait IsVertex {
+pub trait VertexLayout {
     fn get_type() -> VertexType;
     fn get_vertex_attributes() -> Vec<vk::VertexInputAttributeDescription>;
 }
@@ -508,7 +508,7 @@ pub struct AnimatedVertex {
     pub bone_weights: uv::Vec4,
 }
 
-impl IsVertex for AnimatedVertex {
+impl VertexLayout for AnimatedVertex {
     fn get_type() -> VertexType {
         VertexType::Animated
     }
@@ -553,7 +553,7 @@ impl IsVertex for AnimatedVertex {
     }
 }
 
-impl IsVertex for Vertex {
+impl VertexLayout for Vertex {
     fn get_vertex_attributes() -> Vec<vk::VertexInputAttributeDescription> {
         vec![
             // position

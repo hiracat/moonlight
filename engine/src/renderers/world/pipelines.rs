@@ -14,6 +14,7 @@ use bytemuck::bytes_of;
 use educe::Educe;
 use egui::TextBuffer;
 use rspirv_reflect::rspirv::dr::Instruction;
+use rspirv_reflect::spirv::ImageChannelOrder::Depth;
 use rspirv_reflect::{self as rr, Reflection};
 use ultraviolet::{Vec3, Vec4};
 
@@ -25,14 +26,15 @@ use crate::renderers::world::draw::{
 };
 use crate::renderers::world::rendergraph::{ImageDesc, ImageId, ImageVersion, RenderGraph};
 use crate::resources::{
-    Animated, AnimatedVertex, IsVertex, ResourceManager, Skybox, SsboBinding, SsboHandle, Vertex,
+    Animated, AnimatedVertex, ResourceManager, Skybox, SsboBinding, SsboHandle, Vertex,
+    VertexLayout,
 };
 use crate::resources::{Material, Mesh};
 use crate::ubo::{
     CameraInverseUBO, CameraUBO, DirectionalLightUBO, LightDataUBO, MaterialUBO, MeshInfo,
     ModelUBO, RadianceConfigUBO, RadianceInfoUBO, TerrainUBO,
 };
-use crate::vulkan::SharedAllocator;
+use crate::vulkan::{SharedAllocator, set_name};
 use crate::{
     components::{Camera, DirectionalLight, PointLight, Transform},
     ecs::Req,
@@ -110,6 +112,7 @@ impl PipelineManager {
     ) {
         assert!(!handle.is_compute);
         let pipeline = create_graphics_pipeline(&self.device, desc, shaders, layout).unwrap();
+        set_name(pipeline, handle.name);
 
         let bundle = PipelineBundle {
             name: handle.name,
@@ -205,201 +208,43 @@ pub fn create_builtin_graphics_pipelines(
     [DescriptorManager; FRAMES_IN_FLIGHT],
     ImageId,
 ) {
-    let geometry_desc = GraphicsPipelineDesc {
-        tesselation_state: None,
-        viewport_state: None,
-        dynamic_state: vec![vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR],
-        multisample_state: MultisampleState {
-            rasterization_samples: vk::SampleCountFlags::TYPE_1,
-            sample_shading_enable: false,
-            min_sample_shading: 0.0,
-            sample_mask: None,
-            alpha_to_coverage_enable: false,
-            alpha_to_one_enable: true,
-        },
-        raster_state: RasterState {
-            cull_mode: vk::CullModeFlags::BACK,
-            front_face: vk::FrontFace::COUNTER_CLOCKWISE,
-            line_width: 1.0,
-            depth_clamp_enable: false,
-            rasterizer_discard_enable: false,
-            polygon_mode: vk::PolygonMode::FILL,
-            depth_bias_enable: false,
-            depth_bias_constant_factor: 0.0,
-            depth_bias_clamp: 0.0,
-            depth_bias_slope_factor: 0.0,
-        },
-        input_assembly: InputAssemblyState {
-            topology: vk::PrimitiveTopology::TRIANGLE_LIST,
-            primitive_restart_enable: false,
-        },
-        vertex_input_state: VertexInputState {
-            vertex_attribute_descriptions: Vertex::get_vertex_attributes(),
-            vertex_binding_descriptions: vec![vk::VertexInputBindingDescription {
-                binding: 0,
-                stride: std::mem::size_of::<Vertex>() as u32,
-                input_rate: vk::VertexInputRate::VERTEX,
-            }],
-        },
-        color_blend_state: ColorBlendState {
-            logic_op: None,
-            attachments: vec![
-                vk::PipelineColorBlendAttachmentState {
-                    blend_enable: vk::FALSE,
-                    color_write_mask: vk::ColorComponentFlags::RGBA,
-                    ..Default::default()
-                };
-                3
-            ],
-            blend_constants: [0.0; 4],
-        },
-        depth_stencil_state: DepthStencilState {
-            depth_test_enable: true,
-            depth_write_enable: true,
-            depth_compare_op: vk::CompareOp::GREATER_OR_EQUAL,
-            depth_bounds_test_enable: false,
-            stencil_test_enable: false,
-            front: vk::StencilOpState::default(),
-            back: vk::StencilOpState::default(),
-            min_depth_bounds: 0.0,
-            max_depth_bounds: 0.0,
-        },
-        depth_attachment_format: Some(depth_format),
-        color_attachment_formats: color_attachment_formats.to_vec(),
-    };
+    let geometry_desc = GraphicsPipelineDesc::new()
+        .vertex_input(VertexInputState::per_vertex::<Vertex>())
+        .color_targets(color_attachment_formats)
+        .depth(depth_format, DepthStencilState::reversed_z(true));
 
-    let animated_geometry_desc = GraphicsPipelineDesc {
-        vertex_input_state: VertexInputState {
-            vertex_attribute_descriptions: AnimatedVertex::get_vertex_attributes(),
-            vertex_binding_descriptions: vec![vk::VertexInputBindingDescription {
-                binding: 0,
-                stride: std::mem::size_of::<AnimatedVertex>() as u32,
-                input_rate: vk::VertexInputRate::VERTEX,
-            }],
-        },
-        ..geometry_desc.clone()
-    };
-    let clipped_geometry_desc = GraphicsPipelineDesc {
-        raster_state: RasterState {
-            cull_mode: vk::CullModeFlags::NONE,
-            front_face: vk::FrontFace::COUNTER_CLOCKWISE,
-            line_width: 1.0,
-            depth_clamp_enable: false,
-            rasterizer_discard_enable: false,
-            polygon_mode: vk::PolygonMode::FILL,
-            depth_bias_enable: false,
-            depth_bias_constant_factor: 0.0,
-            depth_bias_clamp: 0.0,
-            depth_bias_slope_factor: 0.0,
-        },
-        ..geometry_desc.clone()
-    };
+    let animated_geometry_desc = GraphicsPipelineDesc::new()
+        .vertex_input(VertexInputState::per_vertex::<AnimatedVertex>())
+        .color_targets(color_attachment_formats)
+        .depth(depth_format, DepthStencilState::reversed_z(true));
 
-    let lighting_desc = GraphicsPipelineDesc {
-        color_attachment_formats: vec![swapchain_image_format],
-        color_blend_state: ColorBlendState {
-            logic_op: None,
-            blend_constants: [0.0; 4],
-            attachments: vec![
-                vk::PipelineColorBlendAttachmentState {
-                    color_blend_op: vk::BlendOp::ADD,
-                    src_color_blend_factor: vk::BlendFactor::ONE,
-                    dst_color_blend_factor: vk::BlendFactor::ONE,
-                    alpha_blend_op: vk::BlendOp::MAX,
-                    src_alpha_blend_factor: vk::BlendFactor::ONE,
-                    dst_alpha_blend_factor: vk::BlendFactor::ONE,
-                    color_write_mask: vk::ColorComponentFlags::RGBA,
-                    blend_enable: vk::TRUE,
-                };
-                1
-            ],
-        },
-        vertex_input_state: VertexInputState {
-            vertex_attribute_descriptions: vec![],
-            vertex_binding_descriptions: vec![],
-        },
+    let clipped_geometry_desc = GraphicsPipelineDesc::new()
+        .vertex_input(VertexInputState::per_vertex::<Vertex>())
+        .cull(vk::CullModeFlags::NONE)
+        .color_targets(color_attachment_formats)
+        .depth(depth_format, DepthStencilState::reversed_z(true));
 
-        depth_stencil_state: DepthStencilState {
-            depth_write_enable: false,
-            depth_compare_op: vk::CompareOp::ALWAYS,
-            ..geometry_desc.depth_stencil_state.clone()
-        },
-        ..geometry_desc.clone()
-    };
+    let terrain_desc = GraphicsPipelineDesc::new()
+        .depth(vk::Format::D32_SFLOAT, DepthStencilState::reversed_z(true))
+        .color_targets(color_attachment_formats)
+        .vertex_input(VertexInputState::none());
+    let fullscreen = GraphicsPipelineDesc::new()
+        .vertex_input(VertexInputState::none())
+        .cull(vk::CullModeFlags::NONE);
+    let lighting_desc = fullscreen.clone().color_targets(&[swapchain_image_format]);
+    let ambient_desc = fullscreen
+        .clone()
+        .color_targets(&[vk::Format::R32G32B32A32_SFLOAT])
+        .blend_all(additive());
 
-    let ambient_desc = GraphicsPipelineDesc {
-        color_attachment_formats: vec![vk::Format::R32G32B32A32_SFLOAT],
-        depth_attachment_format: None,
-        depth_stencil_state: DepthStencilState {
-            depth_test_enable: false,
-            depth_write_enable: false,
-            depth_compare_op: vk::CompareOp::ALWAYS,
-            depth_bounds_test_enable: false,
-            stencil_test_enable: false,
-            front: vk::StencilOpState::default(),
-            back: vk::StencilOpState::default(),
-            min_depth_bounds: 0.0,
-            max_depth_bounds: 0.0,
-        },
-        ..lighting_desc.clone()
-    };
-    let tonemap_desc = GraphicsPipelineDesc {
-        color_attachment_formats: vec![swapchain_image_format],
-        color_blend_state: ColorBlendState {
-            logic_op: None,
-            blend_constants: [0.0; 4],
-            attachments: vec![vk::PipelineColorBlendAttachmentState {
-                blend_enable: vk::FALSE,
-                color_write_mask: vk::ColorComponentFlags::RGBA,
-                ..Default::default()
-            }],
-        },
-        depth_attachment_format: None,
-        depth_stencil_state: DepthStencilState {
-            depth_test_enable: false,
-            depth_write_enable: false,
-            depth_compare_op: vk::CompareOp::ALWAYS,
-            depth_bounds_test_enable: false,
-            stencil_test_enable: false,
-            front: vk::StencilOpState::default(),
-            back: vk::StencilOpState::default(),
-            min_depth_bounds: 0.0,
-            max_depth_bounds: 0.0,
-        },
-        vertex_input_state: VertexInputState {
-            vertex_attribute_descriptions: vec![],
-            vertex_binding_descriptions: vec![],
-        },
-        ..ambient_desc.clone()
-    };
-    let terrain_desc = GraphicsPipelineDesc {
-        vertex_input_state: VertexInputState {
-            vertex_binding_descriptions: vec![],
-            vertex_attribute_descriptions: vec![],
-        },
-        ..geometry_desc.clone()
-    };
-    let skybox_desc = GraphicsPipelineDesc {
-        color_blend_state: ColorBlendState {
-            logic_op: None,
-            attachments: vec![
-                vk::PipelineColorBlendAttachmentState {
-                    blend_enable: vk::FALSE,
-                    color_write_mask: vk::ColorComponentFlags::RGBA,
-                    ..Default::default()
-                };
-                1
-            ],
-            blend_constants: [0.0; 4],
-        },
-        depth_stencil_state: DepthStencilState {
-            depth_write_enable: false,
-            depth_compare_op: vk::CompareOp::EQUAL,
-            ..geometry_desc.depth_stencil_state.clone()
-        },
-        ..lighting_desc.clone()
-    };
-
+    let tonemap_desc = fullscreen.clone().color_targets(&[swapchain_image_format]);
+    let skybox_desc = fullscreen
+        .clone()
+        .color_targets(&[swapchain_image_format])
+        .depth(
+            depth_format,
+            DepthStencilState::reversed_z(false).compare(vk::CompareOp::EQUAL),
+        );
     // --- reflect shaders ---
     let raw_geometry_data = get_pipeline_data_slang(
         device.clone(),
@@ -1669,6 +1514,24 @@ pub struct VertexInputState {
     pub vertex_binding_descriptions: Vec<vk::VertexInputBindingDescription>,
     pub vertex_attribute_descriptions: Vec<vk::VertexInputAttributeDescription>,
 }
+impl VertexInputState {
+    fn none() -> Self {
+        Self {
+            vertex_binding_descriptions: vec![],
+            vertex_attribute_descriptions: vec![],
+        }
+    }
+    pub fn per_vertex<V: VertexLayout>() -> Self {
+        Self {
+            vertex_attribute_descriptions: V::get_vertex_attributes(),
+            vertex_binding_descriptions: vec![vk::VertexInputBindingDescription {
+                binding: 0,
+                stride: std::mem::size_of::<V>() as u32,
+                input_rate: vk::VertexInputRate::VERTEX,
+            }],
+        }
+    }
+}
 #[derive(Clone)]
 pub struct InputAssemblyState {
     pub topology: vk::PrimitiveTopology,
@@ -1733,7 +1596,7 @@ pub struct ColorBlendState {
     pub attachments: Vec<vk::PipelineColorBlendAttachmentState>,
     pub blend_constants: [f32; 4],
 }
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct DepthStencilState {
     pub depth_test_enable: bool,
     pub depth_write_enable: bool,
@@ -1744,6 +1607,56 @@ pub struct DepthStencilState {
     pub back: vk::StencilOpState,
     pub min_depth_bounds: f32,
     pub max_depth_bounds: f32,
+}
+impl DepthStencilState {
+    pub fn disabled() -> Self {
+        DepthStencilState {
+            depth_test_enable: false,
+            depth_write_enable: false,
+            depth_compare_op: vk::CompareOp::NEVER,
+            depth_bounds_test_enable: false,
+            stencil_test_enable: false,
+            front: vk::StencilOpState {
+                ..Default::default()
+            },
+            back: vk::StencilOpState {
+                ..Default::default()
+            },
+            min_depth_bounds: 0.0,
+            max_depth_bounds: 0.0,
+        }
+    }
+    pub fn reversed_z(write: bool) -> Self {
+        Self {
+            depth_test_enable: true,
+            depth_write_enable: write,
+            depth_compare_op: vk::CompareOp::GREATER_OR_EQUAL,
+            ..Self::disabled()
+        }
+    }
+    pub fn compare(mut self, op: vk::CompareOp) -> Self {
+        self.depth_compare_op = op;
+        self
+    }
+}
+pub fn opaque() -> vk::PipelineColorBlendAttachmentState {
+    vk::PipelineColorBlendAttachmentState {
+        blend_enable: vk::FALSE,
+        color_write_mask: vk::ColorComponentFlags::RGBA,
+        ..Default::default()
+    }
+}
+pub fn additive() -> vk::PipelineColorBlendAttachmentState {
+    vk::PipelineColorBlendAttachmentState {
+        color_blend_op: vk::BlendOp::ADD,
+        src_color_blend_factor: vk::BlendFactor::ONE,
+        dst_color_blend_factor: vk::BlendFactor::ONE,
+        alpha_blend_op: vk::BlendOp::MAX,
+        src_alpha_blend_factor: vk::BlendFactor::ONE,
+        dst_alpha_blend_factor: vk::BlendFactor::ONE,
+        color_write_mask: vk::ColorComponentFlags::RGBA,
+        blend_enable: vk::TRUE,
+    }
 }
 
 #[derive(Clone)]
@@ -1764,6 +1677,74 @@ pub struct GraphicsPipelineDesc {
     pub tesselation_state: Option<TesselationState>,
     pub color_attachment_formats: Vec<vk::Format>,
     pub depth_attachment_format: Option<vk::Format>,
+}
+impl GraphicsPipelineDesc {
+    fn new() -> Self {
+        GraphicsPipelineDesc {
+            tesselation_state: None,
+            viewport_state: None,
+            dynamic_state: vec![vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR],
+            multisample_state: MultisampleState {
+                rasterization_samples: vk::SampleCountFlags::TYPE_1,
+                sample_shading_enable: false,
+                min_sample_shading: 0.0,
+                sample_mask: None,
+                alpha_to_coverage_enable: false,
+                alpha_to_one_enable: false,
+            },
+            raster_state: RasterState {
+                cull_mode: vk::CullModeFlags::BACK,
+                front_face: vk::FrontFace::COUNTER_CLOCKWISE,
+                line_width: 1.0,
+                depth_clamp_enable: false,
+                rasterizer_discard_enable: false,
+                polygon_mode: vk::PolygonMode::FILL,
+                depth_bias_enable: false,
+                depth_bias_constant_factor: 0.0,
+                depth_bias_clamp: 0.0,
+                depth_bias_slope_factor: 0.0,
+            },
+            input_assembly: InputAssemblyState {
+                topology: vk::PrimitiveTopology::TRIANGLE_LIST,
+                primitive_restart_enable: false,
+            },
+            vertex_input_state: VertexInputState::none(),
+            color_blend_state: ColorBlendState {
+                logic_op: None,
+                attachments: vec![],
+                blend_constants: [0.0; 4],
+            },
+            depth_stencil_state: DepthStencilState {
+                depth_test_enable: false,
+                depth_write_enable: false,
+                ..Default::default()
+            },
+            depth_attachment_format: None,
+            color_attachment_formats: vec![],
+        }
+    }
+    pub fn vertex_input(mut self, v: VertexInputState) -> Self {
+        self.vertex_input_state = v;
+        self
+    }
+    pub fn depth(mut self, format: vk::Format, state: DepthStencilState) -> Self {
+        self.depth_stencil_state = state;
+        self.depth_attachment_format = Some(format);
+        self
+    }
+    pub fn cull(mut self, cull: vk::CullModeFlags) -> Self {
+        self.raster_state.cull_mode = cull;
+        self
+    }
+    pub fn color_targets(mut self, formats: &[vk::Format]) -> Self {
+        self.color_attachment_formats = formats.to_vec();
+        self.color_blend_state.attachments = vec![opaque(); formats.len()];
+        self
+    }
+    pub fn blend_all(mut self, b: vk::PipelineColorBlendAttachmentState) -> Self {
+        self.color_blend_state.attachments.fill(b);
+        self
+    }
 }
 
 pub fn create_graphics_pipeline(
