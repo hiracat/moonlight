@@ -19,7 +19,7 @@ use crate::renderers::world::draw::FRAMES_IN_FLIGHT;
 use crate::renderers::world::pipelines::{
     ColorBlendState, DepthStencilState, GraphicsPipelineDesc, InputAssemblyState, MultisampleState,
     RasterState, ShaderStage, VertexInputState, create_graphics_pipeline,
-    create_pipeline_layout_from_vert_frag,
+    create_pipeline_layout_from_slang,
 };
 use crate::renderers::world::swapchain::SwapchainResources;
 use crate::resources::{self, GpuTexture};
@@ -322,10 +322,11 @@ impl UIRenderer {
         vk::PipelineLayout,
         Vec<vk::DescriptorSetLayout>,
     ) {
-        let shaders = create_pipeline_layout_from_vert_frag(
+        let shaders = create_pipeline_layout_from_slang(
             device.clone(),
-            Path::new("shaders/egui.vert.spv"),
-            Path::new("shaders/egui.frag.spv"),
+            Path::new("shaders/egui.spv"),
+            "vertMain",
+            "fragMain",
         );
         let desc = &GraphicsPipelineDesc {
             vertex_input_state: VertexInputState {

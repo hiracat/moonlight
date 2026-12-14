@@ -6,6 +6,11 @@ fn main() {
     let shader_dir = Path::new("src/shaders");
     println!("cargo:rerun-if-changed=src/shaders/");
 
+    let out_dir = env::var("OUT_DIR").unwrap();
+    let output_dir = Path::new(&out_dir).join("shaders");
+    let _ = std::fs::remove_dir_all(&output_dir);
+    std::fs::create_dir_all(&output_dir).unwrap();
+
     for entry in WalkDir::new(shader_dir) {
         let entry = entry.unwrap();
         let path = entry.path();

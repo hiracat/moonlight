@@ -69,6 +69,7 @@ pub struct ComputeDispatch {
 
 impl WorldRenderer {
     #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     pub fn record_commands(
         &mut self,
         world: &mut World,
@@ -432,6 +433,7 @@ pub(crate) fn instant_submit_command_buffer(
     unsafe { device.destroy_fence(fence, None) };
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn alloc_buffers(
     memory_allocator: SharedAllocator,
     buffer_count: usize,

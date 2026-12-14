@@ -419,20 +419,20 @@ pub fn create_builtin_graphics_pipelines(
         Path::new("shaders/terrain.spv"),
         &["vertMain", "fragMain"],
     );
-    let ambient_data = get_pipeline_data_glsl(
+    let ambient_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/ambient.vert.spv"),
-        Path::new("shaders/ambient.frag.spv"),
+        Path::new("shaders/ambient.spv"),
+        &["vertMain", "fragMain"],
     );
     let tonemap_data = get_pipeline_data_slang(
         device.clone(),
         Path::new("shaders/tonemap.spv"),
         &["vertMain", "fragMain"],
     );
-    let directional_data = get_pipeline_data_glsl(
+    let directional_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/directional.vert.spv"),
-        Path::new("shaders/directional.frag.spv"),
+        Path::new("shaders/directional.spv"),
+        &["vertMain", "fragMain"],
     );
     let point_data = get_pipeline_data_slang(
         device.clone(),
@@ -450,9 +450,10 @@ pub fn create_builtin_graphics_pipelines(
         Path::new("shaders/invert_color.spv"),
         &["compMain"],
     );
-    let radiance_data = get_compute_data(
+    let radiance_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/compute_cascade.comp.spv"),
+        Path::new("shaders/compute_cascade.spv"),
+        &["compMain"],
     );
     let mut pipeline_manager = PipelineManager::new(device.clone());
 
@@ -501,9 +502,9 @@ pub fn create_builtin_graphics_pipelines(
         raw_geometry_data.1.clone(),
     );
     let terrain_layout = register(terrain, terrain_data.1.clone(), terrain_data.1.clone());
-    let ambient_layout = register(ambient, ambient_data.1, ambient_data.2);
+    let ambient_layout = register(ambient, ambient_data.1.clone(), ambient_data.1);
     let tonemap_layout = register(tonemap, tonemap_data.1.clone(), tonemap_data.1.clone());
-    let directional_layout = register(directional, directional_data.1, directional_data.2);
+    let directional_layout = register(directional, directional_data.1.clone(), directional_data.1);
     let _point_layout = register(point, point_data.1.clone(), point_data.1.clone());
     let skybox_layout = register(skybox, skybox_data.1.clone(), skybox_data.1.clone());
 
@@ -1214,7 +1215,7 @@ pub fn create_builtin_graphics_pipelines(
 
         pipeline_manager.add_compute_pipeline(
             radiance_comp,
-            &radiance_data.0,
+            &radiance_data.0[0],
             radiance_layout,
             Box::new(
                 move |world: &mut World,
@@ -2026,14 +2027,14 @@ pub fn create_compute_pipeline(
 }
 
 pub struct GetPipelineDataResult(
-    Vec<ShaderStage>,
-    BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
-    BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
+    pub Vec<ShaderStage>,
+    pub BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
+    pub BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
 );
 
 pub struct GetPipelineDataSlangResult(
-    Vec<ShaderStage>,
-    BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
+    pub Vec<ShaderStage>,
+    pub BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
 );
 
 pub fn get_pipeline_data_slang(
@@ -2184,91 +2185,73 @@ pub fn get_compute_data(
 -----------------------------------------------------*/
 const ASM_ENTRY_POINT_EXECUTION_MODEL_IDX: usize = 0;
 const ASM_ENTRY_POINT_NAME_IDX: usize = 2;
-pub fn create_pipeline_layout_from_vert_frag(
+pub fn create_pipeline_layout_from_slang(
     device: Arc<ash::Device>,
-    vertex_path: &path::Path,
-    fragment_path: &path::Path,
+    path: &path::Path,
+    vertex_entry: &str,
+    fragment_entry: &str,
 ) -> (
     Vec<ShaderStage>,
     vk::PipelineLayout,
     Vec<vk::DescriptorSetLayout>,
 ) {
-    let (vertex_code, vertex_reflection) = load_path_data(vertex_path);
-    let (fragment_code, fragment_reflection) = load_path_data(fragment_path);
+    let (code, reflection) = load_path_data(path);
 
     assert_eq!(
-        vertex_reflection.0.entry_points.len(),
-        1,
-        "only single entry point supported"
-    );
-    assert_eq!(
-        fragment_reflection.0.entry_points.len(),
-        1,
-        "only single entry point supported"
+        reflection.0.entry_points.len(),
+        2,
+        "only single shaders with vertex + fragment are supported"
     );
 
-    let vertex_module_create_info = vk::ShaderModuleCreateInfo {
-        p_code: vertex_code.as_ptr(),
-        code_size: vertex_code.len() * 4,
+    let module_create_info = vk::ShaderModuleCreateInfo {
+        p_code: code.as_ptr(),
+        code_size: code.len() * 4,
         ..Default::default()
     };
     let vertex_module = unsafe {
         device
-            .create_shader_module(&vertex_module_create_info, None)
+            .create_shader_module(&module_create_info, None)
+            .unwrap()
+    };
+    let fragment_module = unsafe {
+        device
+            .create_shader_module(&module_create_info, None)
             .unwrap()
     };
     let vertex_stage = ShaderStage {
         shader: vertex_module,
         kind: ShaderStageFlags::VERTEX,
-        entry_point: CString::from_str("main").unwrap(),
+        entry_point: CString::from_str(vertex_entry).unwrap(),
         specalization_info: None,
         device: device.clone(),
     };
 
-    let fragment_module_create_info = vk::ShaderModuleCreateInfo {
-        p_code: fragment_code.as_ptr(),
-        code_size: fragment_code.len() * 4,
-        ..Default::default()
-    };
-    let fragment_module = unsafe {
-        device
-            .create_shader_module(&fragment_module_create_info, None)
-            .unwrap()
-    };
     let fragment_stage = ShaderStage {
         shader: fragment_module,
         kind: ShaderStageFlags::FRAGMENT,
-        entry_point: CString::from_str("main").unwrap(),
+        entry_point: CString::from_str(fragment_entry).unwrap(),
         specalization_info: None,
         device: device.clone(),
     };
 
-    let vertex_descriptor_sets = vertex_reflection.get_descriptor_sets().unwrap();
-    let fragment_descriptor_sets = fragment_reflection.get_descriptor_sets().unwrap();
-    let max_set = *vertex_descriptor_sets
-        .keys()
-        .max()
-        .unwrap_or(&0)
-        .max(fragment_descriptor_sets.keys().max().unwrap_or(&0));
+    let descriptor_sets = reflection.get_descriptor_sets().unwrap();
+    let max_set = *descriptor_sets.keys().max().unwrap_or(&0);
     //NOTE: CREATE SET LAYOUT PER SET IN THE FILE
     let mut set_layouts = Vec::new();
     for set_index in 0..=max_set {
         let mut bindings = Vec::new();
-        let vertex_bindings = vertex_descriptor_sets.get(&set_index);
-        let fragment_bindings = fragment_descriptor_sets.get(&set_index);
+        let shader_bindings = descriptor_sets.get(&set_index);
 
         let max_binding = {
-            let max_vertex = vertex_bindings.and_then(|x| x.keys().max());
-            let max_fragment = fragment_bindings.and_then(|x| x.keys().max());
-            assert!(max_vertex.is_some() || max_fragment.is_some());
-            *max_vertex.unwrap_or(&0).max(max_fragment.unwrap_or(&0))
+            let max = shader_bindings.and_then(|x| x.keys().max());
+            assert!(max.is_some());
+            *max.unwrap_or(&0)
         };
 
         for binding_index in 0..=max_binding {
-            let vertex_binding_info = vertex_bindings.and_then(|x| x.get(&binding_index));
-            let fragment_binding_info = fragment_bindings.and_then(|x| x.get(&binding_index));
+            let binding_info = shader_bindings.and_then(|x| x.get(&binding_index));
 
-            if vertex_binding_info.is_none() && fragment_binding_info.is_none() {
+            if binding_info.is_none() {
                 continue;
             }
 
@@ -2281,26 +2264,14 @@ pub fn create_pipeline_layout_from_vert_frag(
                 ..Default::default()
             };
 
-            if let Some(info) = vertex_binding_info {
+            if let Some(info) = binding_info {
                 accumulated_binding = vk::DescriptorSetLayoutBinding {
                     descriptor_count: match info.binding_count {
                         rspirv_reflect::BindingCount::One => 1,
                         rspirv_reflect::BindingCount::StaticSized(x) => x as u32,
                         rspirv_reflect::BindingCount::Unbounded => 1024,
                     },
-                    stage_flags: accumulated_binding.stage_flags | vk::ShaderStageFlags::VERTEX,
-                    descriptor_type: vk::DescriptorType::from_raw(info.ty.0 as i32),
-                    ..accumulated_binding
-                }
-            }
-            if let Some(info) = fragment_binding_info {
-                accumulated_binding = vk::DescriptorSetLayoutBinding {
-                    descriptor_count: match info.binding_count {
-                        rspirv_reflect::BindingCount::One => 1,
-                        rspirv_reflect::BindingCount::StaticSized(x) => x as u32,
-                        rspirv_reflect::BindingCount::Unbounded => 1024,
-                    },
-                    stage_flags: accumulated_binding.stage_flags | vk::ShaderStageFlags::FRAGMENT,
+                    stage_flags: vk::ShaderStageFlags::FRAGMENT | vk::ShaderStageFlags::VERTEX,
                     descriptor_type: vk::DescriptorType::from_raw(info.ty.0 as i32),
                     ..accumulated_binding
                 }
@@ -2324,17 +2295,9 @@ pub fn create_pipeline_layout_from_vert_frag(
 
     // PERF: better to make them
     // not overlap if posslbe tho later
-    if let Some(range) = vertex_reflection.get_push_constant_range().unwrap() {
+    if let Some(range) = reflection.get_push_constant_range().unwrap() {
         let range = vk::PushConstantRange {
             stage_flags: vk::ShaderStageFlags::VERTEX,
-            size: range.size,
-            offset: range.offset,
-        };
-        push_constant_ranges.push(range);
-    }
-    if let Some(range) = fragment_reflection.get_push_constant_range().unwrap() {
-        let range = vk::PushConstantRange {
-            stage_flags: vk::ShaderStageFlags::FRAGMENT,
             size: range.size,
             offset: range.offset,
         };
