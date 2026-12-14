@@ -20,9 +20,10 @@ Sampler2D heightmap;
 
 struct HeightMapOut
 {
+    float4 clip_pos : SV_Position;
     float3 color;
     float3 normal;
-    float4 position;
+    float4 world_position;
     float2 uv;
 };
 
@@ -61,16 +62,18 @@ HeightMapOut vertMain(uint index: SV_VertexID)
     // convert to world coordinates
     float4 world_pos = float4(xz.x, height, xz.y, 1.0);
 
-    float texel = 1.0 / float(terrain.resolution - 1);
-    float hL = heightmap.SampleLevel(uv + float2(-texel, 0.0), 0).r * terrain.height;
-    float hR = heightmap.SampleLevel(uv + float2(texel, 0.0), 0).r * terrain.height;
-    float hD = heightmap.SampleLevel(uv + float2(0.0, -texel), 0).r * terrain.height;
-    float hU = heightmap.SampleLevel(uv + float2(0.0, texel), 0).r * terrain.height;
+    uint w, h;
+    heightmap.GetDimensions(w, h);
+    float2 texel = 1.0 / float2(w, h);
+    float  hL = heightmap.SampleLevel(uv - float2(texel.x, 0), 0).r * terrain.height;
+    float  hR = heightmap.SampleLevel(uv + float2(texel.x, 0), 0).r * terrain.height;
+    float  hD = heightmap.SampleLevel(uv - float2(0, texel.y), 0).r * terrain.height;
+    float  hU = heightmap.SampleLevel(uv + float2(0, texel.y), 0).r * terrain.height;
 
     float world_texel = terrain.size / float(terrain.resolution - 1);
     o.normal = normalize(float3(hL - hR, 2.0 * world_texel, hD - hU));
     o.uv = uv;
-    o.position = world_pos;
+    o.world_position = world_pos;
 
     float t = heightmap.SampleLevel(uv, 0).r; // 0..1 normalized height
     float slope = o.normal.y;                 // 1=flat, 0=vertical cliff
@@ -112,7 +115,7 @@ HeightMapOut vertMain(uint index: SV_VertexID)
     o.color = color;
 
     // camera project
-    o.position = mul(vp_uniforms.projection, mul(vp_uniforms.view, world_pos));
+    o.clip_pos = mul(vp_uniforms.projection, mul(vp_uniforms.view, world_pos));
     return o;
 }
 
@@ -130,6 +133,6 @@ FragOut fragMain(HeightMapOut params)
     FragOut o;
     o.color = float4(params.color, 1);
     o.normal = params.normal;
-    o.position = params.position;
+    o.position = params.world_position;
     return o;
 }
