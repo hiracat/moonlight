@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::{self, CString, c_void};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::{fs, marker};
 use std::{
     path::{self, Path},
@@ -99,11 +99,12 @@ impl PipelineManager {
         };
         self.pipelines[handle.arr_index] = Some(bundle);
     }
+    #[tracing::instrument(skip_all, fields(name = %handle.name))]
     fn add_pipeline(
         &mut self,
         handle: PipelineHandle,
         desc: &GraphicsPipelineDesc,
-        shaders: &[ShaderStage],
+        shaders: &[&ShaderStage],
         layout: vk::PipelineLayout,
         pipeline_fn: PipelineFn,
     ) {
@@ -400,25 +401,23 @@ pub fn create_builtin_graphics_pipelines(
     };
 
     // --- reflect shaders ---
-    let static_geometry_data = get_pipeline_data_glsl(
+    let raw_geometry_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/static_geometry.vert.spv"),
-        Path::new("shaders/geometry.frag.spv"),
+        Path::new("shaders/geometry.spv"),
+        &[
+            "staticVertMain",
+            "animatedVertMain",
+            "clippedFragMain",
+            "fragMain",
+        ],
     );
-    let animated_geometry_data = get_pipeline_data_glsl(
+    let static_geometry_stages = vec![&raw_geometry_data.0[0], &raw_geometry_data.0[3]];
+    let animated_geometry_stages = vec![&raw_geometry_data.0[1], &raw_geometry_data.0[3]];
+    let clipped_geometry_stages = vec![&raw_geometry_data.0[0], &raw_geometry_data.0[2]];
+    let terrain_data = get_pipeline_data_slang(
         device.clone(),
-        Path::new("shaders/animated_geometry.vert.spv"),
-        Path::new("shaders/geometry.frag.spv"),
-    );
-    let clipped_geometry_data = get_pipeline_data_glsl(
-        device.clone(),
-        Path::new("shaders/static_geometry.vert.spv"),
-        Path::new("shaders/clipped_geometry.frag.spv"),
-    );
-    let terrain_data = get_pipeline_data_glsl(
-        device.clone(),
-        Path::new("shaders/terrain.vert.spv"),
-        Path::new("shaders/terrain.frag.spv"),
+        Path::new("shaders/terrain.spv"),
+        &["vertMain", "fragMain"],
     );
     let ambient_data = get_pipeline_data_glsl(
         device.clone(),
@@ -451,7 +450,6 @@ pub fn create_builtin_graphics_pipelines(
         device.clone(),
         Path::new("shaders/compute_cascade.comp.spv"),
     );
-    dbg!(&radiance_data.1);
     let mut pipeline_manager = PipelineManager::new(device.clone());
 
     // --- allocate handles ---
@@ -485,20 +483,20 @@ pub fn create_builtin_graphics_pipelines(
 
     let static_geometry_layout = register(
         static_geometry,
-        static_geometry_data.1,
-        static_geometry_data.2,
+        raw_geometry_data.1.clone(),
+        raw_geometry_data.1.clone(),
     );
     let animated_geometry_layout = register(
         animated_geometry,
-        animated_geometry_data.1,
-        animated_geometry_data.2,
+        raw_geometry_data.1.clone(),
+        raw_geometry_data.1.clone(),
     );
     let clipped_geometry_layout = register(
         clipped_geometry,
-        clipped_geometry_data.1,
-        clipped_geometry_data.2,
+        raw_geometry_data.1.clone(),
+        raw_geometry_data.1.clone(),
     );
-    let terrain_layout = register(terrain, terrain_data.1, terrain_data.2);
+    let terrain_layout = register(terrain, terrain_data.1.clone(), terrain_data.1.clone());
     let ambient_layout = register(ambient, ambient_data.1, ambient_data.2);
     let tonemap_layout = register(tonemap, tonemap_data.1.clone(), tonemap_data.1.clone());
     let directional_layout = register(directional, directional_data.1, directional_data.2);
@@ -551,7 +549,7 @@ pub fn create_builtin_graphics_pipelines(
     pipeline_manager.add_pipeline(
         static_geometry,
         &geometry_desc,
-        static_geometry_data.0.as_ref(),
+        &static_geometry_stages,
         static_geometry_layout,
         Box::new(
             |world: &mut World,
@@ -615,7 +613,7 @@ pub fn create_builtin_graphics_pipelines(
     pipeline_manager.add_pipeline(
         animated_geometry,
         &animated_geometry_desc,
-        &animated_geometry_data.0,
+        &animated_geometry_stages,
         animated_geometry_layout,
         Box::new(
             |world: &mut World,
@@ -703,7 +701,7 @@ pub fn create_builtin_graphics_pipelines(
     pipeline_manager.add_pipeline(
         clipped_geometry,
         &clipped_geometry_desc,
-        &clipped_geometry_data.0,
+        &clipped_geometry_stages,
         clipped_geometry_layout,
         Box::new(
             |world: &mut World,
@@ -776,10 +774,11 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
+    let terrain_refs: Vec<&ShaderStage> = terrain_data.0.iter().collect();
     pipeline_manager.add_pipeline(
         terrain,
         &terrain_desc,
-        &terrain_data.0,
+        &terrain_refs,
         terrain_layout,
         Box::new(
             |world: &mut World,
@@ -855,10 +854,11 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
+    let directional_refs: Vec<&ShaderStage> = directional_data.0.iter().collect();
     pipeline_manager.add_pipeline(
         directional,
         &lighting_desc,
-        &directional_data.0,
+        &directional_refs,
         directional_layout,
         Box::new(
             move |world: &mut World,
@@ -969,10 +969,11 @@ pub fn create_builtin_graphics_pipelines(
     //     ),
     // );
 
+    let skybox_refs: Vec<&ShaderStage> = skybox_data.0.iter().collect();
     pipeline_manager.add_pipeline(
         skybox,
         &skybox_desc,
-        &skybox_data.0,
+        &skybox_refs,
         skybox_layout,
         Box::new(
             |world: &mut World,
@@ -1471,10 +1472,11 @@ pub fn create_builtin_graphics_pipelines(
             final_image_id = cascade_image.id;
         }
     }
+    let ambient_refs: Vec<&ShaderStage> = ambient_data.0.iter().collect();
     pipeline_manager.add_pipeline(
         ambient,
         &ambient_desc,
-        &ambient_data.0,
+        &ambient_refs,
         ambient_layout,
         Box::new(
             move |world: &mut World,
@@ -1578,10 +1580,11 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
+    let tonemap_refs: Vec<&ShaderStage> = tonemap_data.0.iter().collect();
     pipeline_manager.add_pipeline(
         tonemap,
         &tonemap_desc,
-        &tonemap_data.0,
+        &tonemap_refs,
         tonemap_layout,
         Box::new(
             move |_world: &mut World,
@@ -1666,6 +1669,7 @@ pub struct InputAssemblyState {
     pub topology: vk::PrimitiveTopology,
     pub primitive_restart_enable: bool,
 }
+#[derive(Clone, Debug)]
 pub struct SpecalizationInfo {
     pub map_entries: Vec<vk::SpecializationMapEntry>,
     pub data: Vec<u8>,
@@ -1760,7 +1764,7 @@ pub struct GraphicsPipelineDesc {
 pub fn create_graphics_pipeline(
     device: &ash::Device,
     desc: &GraphicsPipelineDesc,
-    shaders: &[ShaderStage],
+    shaders: &[&ShaderStage],
     pipeline_layout: vk::PipelineLayout,
 ) -> Result<vk::Pipeline, (vk::Pipeline, vk::Result)> {
     let mut stages = Vec::new();
@@ -2346,12 +2350,8 @@ pub fn create_pipeline_layout_from_vert_frag(
 
 fn load_path_data(path: &path::Path) -> (Vec<u32>, Reflection) {
     let out_dir = PathBuf::from(env!("OUT_DIR"));
-    let bytes = fs::read(out_dir.join(path)).unwrap_or_else(|_| {
-        panic!(
-            "failed to read file: {}",
-            path.canonicalize().unwrap().to_string_lossy().as_str()
-        )
-    });
+    let bytes = fs::read(out_dir.join(path))
+        .unwrap_or_else(|_| panic!("failed to read file: {}", path.to_string_lossy().as_str()));
     let code: Vec<u32> = bytes
         .as_chunks::<4>()
         .0

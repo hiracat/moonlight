@@ -1,11 +1,11 @@
 use std::{
-    ffi::{CStr, c_void},
+    ffi::{CStr, CString},
     marker::PhantomData,
     ptr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
-use ash::vk;
+use ash::vk::{self, Handle};
 use gpu_allocator::{
     AllocatorDebugSettings,
     vulkan::{Allocator, AllocatorCreateDesc},
@@ -89,6 +89,9 @@ impl VulkanContext {
             queue_family_index,
             &required_extensions,
         );
+        if VALIDATION_ENABLE {
+            init_debug_utils(&instance, &device);
+        }
 
         let memory_allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
@@ -333,42 +336,31 @@ pub fn create_device(
         p_queue_priorities: [1.0].as_ptr(),
         ..Default::default()
     }];
-    let required_extensions: Vec<*const i8> = required_extensions
+    let mut required_extensions: Vec<*const i8> = required_extensions
         .iter()
         .map(|cstr| cstr.as_ptr())
         .collect();
+    required_extensions.push(vk::EXT_ROBUSTNESS2_NAME.as_ptr());
+    let mut vulkan11 = vk::PhysicalDeviceVulkan11Features::default().shader_draw_parameters(true);
+    let mut sync2 = vk::PhysicalDeviceSynchronization2Features::default().synchronization2(true);
+    let mut dynamic_rendering =
+        vk::PhysicalDeviceDynamicRenderingFeatures::default().dynamic_rendering(true);
+    let mut demote = vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures::default()
+        .shader_demote_to_helper_invocation(true);
+    let mut robustness2 = vk::PhysicalDeviceRobustness2FeaturesEXT::default()
+        .robust_buffer_access2(true)
+        .robust_image_access2(true)
+        .null_descriptor(true);
 
-    // 1. lowest level feature
-    let mut sync2_features = vk::PhysicalDeviceSynchronization2Features {
-        synchronization2: vk::TRUE,
-        p_next: std::ptr::null_mut(),
-        ..Default::default()
-    };
-
-    // 2. dynamic rendering
-    let mut dynamic_rendering_features = vk::PhysicalDeviceDynamicRenderingFeatures {
-        dynamic_rendering: vk::TRUE,
-        p_next: &mut sync2_features as *mut _ as *mut c_void,
-        ..Default::default()
-    };
-
-    // 3. demote to helper invocation
-    let mut demote_features = vk::PhysicalDeviceShaderDemoteToHelperInvocationFeatures {
-        shader_demote_to_helper_invocation: vk::TRUE,
-        p_next: &mut dynamic_rendering_features as *mut _ as *mut c_void,
-        ..Default::default()
-    };
-
-    let create_info = vk::DeviceCreateInfo {
-        p_enabled_features: &enabled_features,
-        pp_enabled_extension_names: required_extensions.as_ptr(),
-        enabled_extension_count: required_extensions.len() as u32,
-        p_queue_create_infos: queue_create_infos.as_ptr(),
-        queue_create_info_count: queue_create_infos.len() as u32,
-        p_next: &mut demote_features as *mut _ as *mut std::ffi::c_void,
-
-        ..Default::default()
-    };
+    let create_info = vk::DeviceCreateInfo::default()
+        .enabled_features(&enabled_features)
+        .enabled_extension_names(&required_extensions)
+        .queue_create_infos(&queue_create_infos)
+        .push_next(&mut vulkan11)
+        .push_next(&mut sync2)
+        .push_next(&mut dynamic_rendering)
+        .push_next(&mut demote)
+        .push_next(&mut robustness2);
 
     let device = unsafe {
         instance
@@ -386,4 +378,18 @@ pub fn create_window(event_loop: &ActiveEventLoop) -> Arc<Window> {
             .create_window(Window::default_attributes().with_title("moonlight"))
             .expect("failed to create window"),
     )
+}
+pub static DEBUG_UTILS: OnceLock<ash::ext::debug_utils::Device> = OnceLock::new();
+pub fn init_debug_utils(instance: &ash::Instance, device: &ash::Device) {
+    let _ = DEBUG_UTILS.set(ash::ext::debug_utils::Device::new(instance, device));
+}
+pub fn set_name<T: Handle>(object: T, name: &str) {
+    let Some(du) = DEBUG_UTILS.get() else { return };
+    let name = CString::new(name).unwrap();
+    let info = vk::DebugUtilsObjectNameInfoEXT::default()
+        .object_handle(object)
+        .object_name(&name);
+    unsafe {
+        let _ = du.set_debug_utils_object_name(&info);
+    }
 }

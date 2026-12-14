@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 use ash::vk;
 use educe::Educe;
@@ -349,26 +349,21 @@ impl CompiledRenderGraph {
                     if writer_idx == reader_idx {
                         continue;
                     }
-                    if reader_node
+                    let dependency = reader_node
                         .reads
-                            .iter()
-                            .chain(reader_node.read_writes.iter())
-                            .any(|read| {if read.depends_on(write){
-                                tracing::trace!(
-                                    "reader node '{}' depends on writer node '{}' because image '{}' version {} depends on '{}' version {}",
-                                    reader_node.name,
-                                    writer_node.name,
-                                    read.name,
-                                    read.version,
-                                    write.name,
-                                    write.version,
-                                );
-
-                                true
-                            } else{ 
-                                false
-                            }})
-                    {
+                        .iter()
+                        .chain(reader_node.read_writes.iter())
+                        .find(|read| read.depends_on(write));
+                    if let Some(read) = dependency {
+                        tracing::trace!(
+                            "reader node '{}' depends on writer node '{}' because image '{}' version {} depends on '{}' version {}",
+                            reader_node.name,
+                            writer_node.name,
+                            read.name,
+                            read.version,
+                            write.name,
+                            write.version,
+                        );
                         *indegrees.get_mut(&reader_idx).unwrap() += 1;
                     }
                 }
@@ -424,7 +419,7 @@ impl CompiledRenderGraph {
                 for read in &pipeline.reads {
                     *image_usages
                         .entry(read.id)
-                        .or_insert(vk::ImageUsageFlags::empty()) |= vk::ImageUsageFlags::STORAGE ;
+                        .or_insert(vk::ImageUsageFlags::empty()) |= vk::ImageUsageFlags::STORAGE;
                 }
             } else {
                 for read in &pipeline.reads {
@@ -438,7 +433,8 @@ impl CompiledRenderGraph {
                 for write in &pipeline.writes {
                     *image_usages
                         .entry(write.id)
-                        .or_insert(vk::ImageUsageFlags::empty()) |= vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST;
+                        .or_insert(vk::ImageUsageFlags::empty()) |=
+                        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST;
                 }
             } else {
                 for write in &pipeline.writes {
@@ -627,7 +623,7 @@ impl CompiledRenderGraph {
                     vk::ImageAspectFlags::COLOR
                 };
                 if state.current_layout != dst_layout {
-                    if pipeline.pipeline.is_compute && !state.initialized{
+                    if pipeline.pipeline.is_compute && !state.initialized {
                         commands.push(GraphCommand::ImageBarrier {
                             image_id: write.id,
                             src_layout: state.current_layout,
@@ -638,10 +634,10 @@ impl CompiledRenderGraph {
                             src_access: state.last_access,
                             aspect_mask,
                         });
-                        commands.push(GraphCommand::ClearImage { 
+                        commands.push(GraphCommand::ClearImage {
                             image: write.id,
                             image_layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                            range: vk::ImageSubresourceRange{
+                            range: vk::ImageSubresourceRange {
                                 aspect_mask,
                                 base_mip_level: 0,
                                 level_count: 1,
@@ -659,7 +655,7 @@ impl CompiledRenderGraph {
                             src_access: vk::AccessFlags2::TRANSFER_WRITE,
                             aspect_mask,
                         });
-                    } else{
+                    } else {
                         commands.push(GraphCommand::ImageBarrier {
                             image_id: write.id,
                             src_layout: state.current_layout,
@@ -667,9 +663,9 @@ impl CompiledRenderGraph {
                             dst_stage,
                             dst_access,
                             src_stage: state.last_stage,
-                        src_access: state.last_access,
-                        aspect_mask,
-                    });
+                            src_access: state.last_access,
+                            aspect_mask,
+                        });
                     }
                 }
                 state.current_layout = dst_layout;
@@ -855,7 +851,9 @@ impl CompiledRenderGraph {
         }
         .unwrap();
 
-        dbg!(&commands);
+        for (i, c) in commands.iter().enumerate() {
+            tracing::trace!("{i:3}: {c}");
+        }
         CompiledRenderGraph {
             sampler,
             image_size: vk::Extent2D {
@@ -932,11 +930,46 @@ pub enum GraphCommand {
         aspect_mask: vk::ImageAspectFlags,
     },
     BindPipeline(vk::PipelineBindPoint, PipelineHandle),
-    ClearImage{
+    ClearImage {
         image: ImageId,
         image_layout: vk::ImageLayout,
         range: vk::ImageSubresourceRange,
     },
+}
+impl fmt::Display for GraphCommand {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            GraphCommand::BeginRendering {
+                color_attachments,
+                depth,
+            } => {
+                let ops: Vec<_> = color_attachments
+                    .iter()
+                    .map(|a| format!("{:?}", a.load_op))
+                    .collect();
+                write!(
+                    f,
+                    "BeginRendering colors=[{}] depth={}",
+                    ops.join(","),
+                    depth.is_some()
+                )
+            }
+            GraphCommand::EndRendering => write!(f, "EndRendering"),
+            GraphCommand::BindPipeline(bp, h) => write!(f, "BindPipeline {:?} {}#", bp, h.name),
+            GraphCommand::ImageBarrier {
+                image_id,
+                src_layout,
+                dst_layout,
+                ..
+            } => write!(
+                f,
+                "Barrier img{} {:?} -> {:?}",
+                image_id.arr_idx, src_layout, dst_layout
+            ),
+            GraphCommand::ClearImage { image, .. } => write!(f, "Clear img{}", image.arr_idx),
+            // ...
+        }
+    }
 }
 
 #[test]
@@ -967,4 +1000,3 @@ fn build_test() {
         .writes(&mut final_color)
         .build();
 }
-

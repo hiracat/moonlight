@@ -18,7 +18,8 @@ use winit::dpi::PhysicalSize;
 use crate::renderers::world::draw::FRAMES_IN_FLIGHT;
 use crate::renderers::world::pipelines::{
     ColorBlendState, DepthStencilState, GraphicsPipelineDesc, InputAssemblyState, MultisampleState,
-    RasterState, VertexInputState, create_graphics_pipeline, create_pipeline_layout_from_vert_frag,
+    RasterState, ShaderStage, VertexInputState, create_graphics_pipeline,
+    create_pipeline_layout_from_vert_frag,
 };
 use crate::renderers::world::swapchain::SwapchainResources;
 use crate::resources::{self, GpuTexture};
@@ -224,9 +225,9 @@ impl UIRenderer {
         let device = &context.device;
         for texture in textures_delta.set.as_slice() {
             let (texture_id, image_delta) = texture;
-            if image_delta.pos.is_some() {
+            if let Some(pos) = image_delta.pos {
+                // [x, y]
                 let texture = self.textures.get_mut(texture_id).unwrap();
-                let pos = image_delta.pos.unwrap(); // [x, y]
                 let size = match &image_delta.image {
                     egui::ImageData::Color(image) => image.size,
                 };
@@ -409,8 +410,9 @@ impl UIRenderer {
             color_attachment_formats: vec![swapchain_format],
             depth_attachment_format: None,
         };
+        let refs: Vec<&ShaderStage> = shaders.0.iter().collect();
         (
-            create_graphics_pipeline(&device, desc, &shaders.0, shaders.1).unwrap(),
+            create_graphics_pipeline(&device, desc, &refs, shaders.1).unwrap(),
             shaders.1,
             shaders.2,
         )

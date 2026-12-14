@@ -1,10 +1,11 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    ffi::CString,
     fmt,
     sync::Arc,
 };
 
-use ash::vk;
+use ash::vk::{self, Handle};
 use educe::Educe;
 use rspirv_reflect as rr;
 
@@ -14,6 +15,7 @@ use crate::{
         rendergraph::{CompiledRenderGraph, ImageId},
     },
     resources::{LinearAllocator, Material, ResourceManager, SsboHandle},
+    vulkan::set_name,
 };
 use crate::{resources::Texture, vulkan::SharedAllocator};
 
@@ -60,7 +62,7 @@ impl Drop for DescriptorManager {
             self.device
                 .destroy_descriptor_pool(self.descriptor_pool, None);
 
-            for (_, layout) in self.set_layout_cache.iter() {
+            for layout in self.set_layout_cache.values() {
                 self.device.destroy_descriptor_set_layout(*layout, None);
             }
         }
@@ -371,10 +373,11 @@ impl DescriptorManager {
                 .reset_descriptor_pool(self.descriptor_pool, vk::DescriptorPoolResetFlags::empty())
                 .unwrap();
         }
-        for (_handle, resources) in self.pipeline_resources.iter_mut() {
+        for resources in self.pipeline_resources.values_mut() {
             resources.requested_bind_cmds.clear();
         }
     }
+    #[tracing::instrument(skip_all, fields(name = %pipeline_handle.name))]
     pub fn add_pipeline(
         &mut self,
         pipeline_handle: PipelineHandle,
@@ -476,6 +479,7 @@ impl DescriptorManager {
                 )
                 .unwrap()
         };
+        set_name(pipeline_layout, pipeline_handle.name);
 
         self.pipeline_resources.insert(
             pipeline_handle,

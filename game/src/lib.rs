@@ -48,7 +48,7 @@ fn init_tracing() {
 
     let (filter_layer, handle) = reload::Layer::new(filter);
 
-    let fmt_layer = fmt::layer().with_span_events(FmtSpan::CLOSE);
+    let fmt_layer = fmt::layer();
 
     let subscriber = tracing_subscriber::registry()
         .with(fmt_layer)

@@ -1,22 +1,25 @@
-struct TerrainData {
+struct TerrainData
+{
     float size;       // world size of terrain
     float height;     // max height scale
     int   resolution; // how many vertices per side e.g. 256
 };
-[[vk::binding(0,0)]]
+[[vk::binding(0, 0)]]
 ConstantBuffer<TerrainData> terrain;
 
-struct ViewProjUBO{
+struct ViewProjUBO
+{
     float4x4 view;
     float4x4 projection;
 };
-[[vk::binding(0,1)]]
+[[vk::binding(0, 1)]]
 ConstantBuffer<ViewProjUBO> vp_uniforms;
 
-[[vk::binding(0,2)]]
+[[vk::binding(0, 2)]]
 Sampler2D heightmap;
 
-struct HeightMapOut {
+struct HeightMapOut
+{
     float3 color;
     float3 normal;
     float4 position;
@@ -24,7 +27,8 @@ struct HeightMapOut {
 };
 
 [shader("vertex")]
-HeightMapOut vertMain(uint index: SV_VertexID) {
+HeightMapOut vertMain(uint index: SV_VertexID)
+{
     // the index of which quad in all the quads
     int quad_index = index / 6;
     // the vertex within that quad
@@ -44,12 +48,12 @@ HeightMapOut vertMain(uint index: SV_VertexID) {
     int y = row + offsets_y[vert_index];
 
     // one massive texture for the whole terrain, might need to make this tile later, just add an extra modulo
-    float2 uv = float2(x, y) / float(terrain.resolution - 1);
+    float2       uv = float2(x, y) / float(terrain.resolution - 1);
     HeightMapOut o;
     o.uv = uv;
 
     // sample height from red channel
-    float height = heightmap.Sample(uv).r * terrain.height;
+    float height = heightmap.SampleLevel(uv, 0).r * terrain.height;
 
     // convert to world position
     // center terrain, * by world size
@@ -58,40 +62,47 @@ HeightMapOut vertMain(uint index: SV_VertexID) {
     float4 world_pos = float4(xz.x, height, xz.y, 1.0);
 
     float texel = 1.0 / float(terrain.resolution - 1);
-    float hL    = heightmap.Sample(uv + float2(-texel, 0.0)).r * terrain.height;
-    float hR    = heightmap.Sample(uv + float2(texel, 0.0)).r * terrain.height;
-    float hD    = heightmap.Sample(uv + float2(0.0, -texel)).r * terrain.height;
-    float hU    = heightmap.Sample(uv + float2(0.0, texel)).r * terrain.height;
+    float hL = heightmap.SampleLevel(uv + float2(-texel, 0.0), 0).r * terrain.height;
+    float hR = heightmap.SampleLevel(uv + float2(texel, 0.0), 0).r * terrain.height;
+    float hD = heightmap.SampleLevel(uv + float2(0.0, -texel), 0).r * terrain.height;
+    float hU = heightmap.SampleLevel(uv + float2(0.0, texel), 0).r * terrain.height;
 
     float world_texel = terrain.size / float(terrain.resolution - 1);
-    o.normal        = normalize(float3(hL - hR, 2.0 * world_texel, hD - hU));
-    o.uv            = uv;
+    o.normal = normalize(float3(hL - hR, 2.0 * world_texel, hD - hU));
+    o.uv = uv;
     o.position = world_pos;
 
-    float t     = heightmap.Sample(uv).r; // 0..1 normalized height
-    float slope = o.normal.y;             // 1=flat, 0=vertical cliff
+    float t = heightmap.SampleLevel(uv, 0).r; // 0..1 normalized height
+    float slope = o.normal.y;                 // 1=flat, 0=vertical cliff
 
     // Biome colours
-    float3 deep_water    = float3(0.04, 0.12, 0.28);
+    float3 deep_water = float3(0.04, 0.12, 0.28);
     float3 shallow_water = float3(0.10, 0.28, 0.48);
-    float3 sand          = float3(0.72, 0.65, 0.44);
-    float3 grass_lo      = float3(0.22, 0.48, 0.14);
-    float3 grass_hi      = float3(0.16, 0.36, 0.10);
-    float3 rock          = float3(0.40, 0.36, 0.30);
-    float3 rock_dark     = float3(0.28, 0.25, 0.20);
-    float3 snow          = float3(0.88, 0.90, 0.94);
+    float3 sand = float3(0.72, 0.65, 0.44);
+    float3 grass_lo = float3(0.22, 0.48, 0.14);
+    float3 grass_hi = float3(0.16, 0.36, 0.10);
+    float3 rock = float3(0.40, 0.36, 0.30);
+    float3 rock_dark = float3(0.28, 0.25, 0.20);
+    float3 snow = float3(0.88, 0.90, 0.94);
 
     float3 color;
-    if (t < 0.28) {
+    if (t < 0.28)
+    {
         color = lerp(deep_water, shallow_water, smoothstep(0.0, 0.22, t));
         color = lerp(color, sand, smoothstep(0.22, 0.28, t));
-    } else if (t < 0.50) {
+    }
+    else if (t < 0.50)
+    {
         color = lerp(sand, grass_lo, smoothstep(0.28, 0.36, t));
         color = lerp(color, grass_hi, smoothstep(0.40, 0.50, t));
-    } else if (t < 0.72) {
+    }
+    else if (t < 0.72)
+    {
         color = lerp(grass_hi, rock, smoothstep(0.50, 0.62, t));
         color = lerp(color, rock_dark, smoothstep(0.62, 0.72, t));
-    } else {
+    }
+    else
+    {
         color = lerp(rock_dark, snow, smoothstep(0.72, 0.88, t));
     }
 
@@ -101,21 +112,20 @@ HeightMapOut vertMain(uint index: SV_VertexID) {
     o.color = color;
 
     // camera project
-    o.position = mul(vp_uniforms.projection, mul(vp_uniforms.view , world_pos));
+    o.position = mul(vp_uniforms.projection, mul(vp_uniforms.view, world_pos));
     return o;
 }
 
-
-
-struct FragOut {
-    float4 color: SV_Target0;
-    float3 normal: SV_Target1;
-    float4 position: SV_Target2;
+struct FragOut
+{
+    float4 color : SV_Target0;
+    float3 normal : SV_Target1;
+    float4 position : SV_Target2;
 }
 
-
 [shader("fragment")]
-FragOut fragMain(HeightMapOut params) {
+FragOut fragMain(HeightMapOut params)
+{
 
     FragOut o;
     o.color = float4(params.color, 1);
