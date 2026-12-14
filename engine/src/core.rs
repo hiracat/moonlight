@@ -4,7 +4,6 @@ use tracing::info;
 use ash::vk;
 use image::{ImageBuffer, Luma};
 use proc_macros::LuaRef;
-use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 use ultraviolet::Vec3;
 use winit::{
     application::ApplicationHandler,
@@ -762,12 +761,10 @@ impl ApplicationHandler for App {
                 window.set_cursor_visible(false);
                 self.world.get_mut_resource::<MouseState>().unwrap().locked = true;
             }
-            WindowEvent::Focused(focused) => {
-                if focused {
-                    let engine = self.engine.as_mut().unwrap();
-                    self.world.get_mut_resource::<Time>().unwrap().delta_time = 0.0;
-                    engine.prev_frame_end = Instant::now();
-                }
+            WindowEvent::Focused(focused) if focused => {
+                let engine = self.engine.as_mut().unwrap();
+                self.world.get_mut_resource::<Time>().unwrap().delta_time = 0.0;
+                engine.prev_frame_end = Instant::now();
             }
             _ => {}
         }

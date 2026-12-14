@@ -1,4 +1,3 @@
-use egui::IntoAtoms;
 use std::{any::TypeId, collections::HashMap, sync::Arc};
 use tracing::{debug, error, trace};
 
@@ -106,11 +105,11 @@ impl LuaVM {
         // make the lua user data
         let lua_world_ud = self.lua.create_userdata(LuaWorld {
             world: world as *mut World,
-            query_active: false,
+            _query_active: false,
             type_registry: self.type_registry.clone(),
         })?;
         let lua_engine_ud = self.lua.create_userdata(LuaEngine {
-            engine: engine as *mut Engine,
+            _engine: engine as *mut Engine,
         })?;
         function.call::<()>((lua_world_ud, lua_engine_ud))?;
         Ok(())
@@ -132,10 +131,10 @@ impl LuaVM {
 pub struct LuaWorld {
     pub world: *mut World,
     pub type_registry: Arc<TypeRegistry>,
-    query_active: bool,
+    _query_active: bool,
 }
 pub struct LuaEngine {
-    engine: *mut Engine,
+    _engine: *mut Engine,
 }
 
 pub trait LuaSeralize
@@ -151,9 +150,10 @@ pub enum ComponentSource {
     Resource,
 }
 
-type LuaFromPtrFn = fn(*mut u8, &mlua::Lua) -> mlua::Result<mlua::Value>;
-type DynComponentFromLuaFn = fn(&mlua::Value) -> mlua::Result<Box<dyn DynamicComponent>>;
-type DefualtConstructFn = fn() -> Box<dyn DynamicComponent>;
+// TODO: these were used somewhere but im not sure where anymoer
+// type LuaFromPtrFn = fn(*mut u8, &mlua::Lua) -> mlua::Result<mlua::Value>;
+// type DynComponentFromLuaFn = fn(&mlua::Value) -> mlua::Result<Box<dyn DynamicComponent>>;
+// type DefualtConstructFn = fn() -> Box<dyn DynamicComponent>;
 
 pub struct TypeRegistration {
     pub name: &'static str,

@@ -109,7 +109,7 @@ pub struct Animation {
     #[lua(skip)]
     pub(crate) id: usize,
 }
-pub(crate) struct AnimationResources {
+pub struct AnimationResources {
     // store all skeletons and bones, then flatten to upload to the gpu.
     pub(crate) skeletons: Vec<SkeletonImpl>,
     // use the same indices as the skeletons, with multiple animations per skeleton possible
@@ -118,8 +118,8 @@ pub(crate) struct AnimationResources {
     pub(crate) skeleton_transform_handle: SsboHandle,
     pub(crate) skeleton_normal_handle: SsboHandle,
 
-    allocator: SharedAllocator,
-    device: Arc<ash::Device>,
+    _allocator: SharedAllocator,
+    _device: Arc<ash::Device>,
 }
 impl AnimationResources {
     pub(crate) fn write_bones(&mut self, ssbo_registry: &mut SsboRegistry) {
@@ -210,8 +210,8 @@ impl AnimationResources {
             skeleton_normal_handle: normal_handle,
             skeletons: Vec::new(),
             animations: Vec::new(),
-            device: device.clone(),
-            allocator: memory_allocator.clone(),
+            _device: device.clone(),
+            _allocator: memory_allocator.clone(),
         }
     }
 }
@@ -295,7 +295,7 @@ pub(crate) enum Keyframes {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AnimationImpl {
-    name: String,
+    _name: String,
 
     pub(crate) channels: Vec<AnimationChannel>,
 }
@@ -309,7 +309,7 @@ pub(crate) struct AnimationChannel {
 
 fn load_joints(
     skin: &gltf::Skin,
-    buffers: &Vec<gltf::buffer::Data>,
+    buffers: &[gltf::buffer::Data],
 ) -> (Vec<Joint>, HashMap<usize, usize>, HashMap<usize, usize>) {
     let inverse_bind_accessor = skin.inverse_bind_matrices().unwrap();
     let mut gltf_node_to_engine = HashMap::new();
@@ -878,7 +878,7 @@ impl ResourceManager {
     pub fn load_animations(
         &mut self,
         document: &gltf::Document,
-        buffers: &Vec<gltf::buffer::Data>,
+        buffers: &[gltf::buffer::Data],
     ) -> (Animated, HashMap<usize, usize>) {
         assert_eq!(document.skins().len(), 1);
 
@@ -944,7 +944,7 @@ impl ResourceManager {
                 })
             }
             animation_clips.push(AnimationImpl {
-                name: animation.name().unwrap_or("no name").to_string(),
+                _name: animation.name().unwrap_or("no name").to_string(),
                 channels: animation_channels,
             });
         }
@@ -1062,10 +1062,7 @@ impl ResourceManager {
         let mesh = &document.meshes().next().unwrap();
         let primative: &gltf::Primitive = &mesh.primitives().next().unwrap();
 
-        let gpu_mesh;
-        let animated;
-        let is_animated;
-        if document.skins().len() > 0 {
+        let (gpu_mesh, animated, is_animated) = if document.skins().len() > 0 {
             let offset = self
                 .animation_resources
                 .skeletons
@@ -1075,34 +1072,38 @@ impl ResourceManager {
             // this adds to self.animation_resources.skeletons, so do it after computing offset
             let (animations, gltf_joints_to_engine) = self.load_animations(&document, &buffers);
 
-            gpu_mesh = Self::load_animated_mesh(
-                primative,
-                &buffers,
-                self.allocator.clone(),
-                self.device.clone(),
-                &gltf_joints_to_engine,
-                offset,
-            );
-            animated = Some(Animated {
-                mode: PlaybackMode::Stopped,
-                stop_blend_progress: 0.0,
-                speed: 1.0,
-                blend_duration: 0.5,
-                time: 0.0,
-                available_animations: animations.available_animations,
-                skeleton: animations.skeleton,
-            });
-            is_animated = true;
+            (
+                Self::load_animated_mesh(
+                    primative,
+                    &buffers,
+                    self.allocator.clone(),
+                    self.device.clone(),
+                    &gltf_joints_to_engine,
+                    offset,
+                ),
+                Some(Animated {
+                    mode: PlaybackMode::Stopped,
+                    stop_blend_progress: 0.0,
+                    speed: 1.0,
+                    blend_duration: 0.5,
+                    time: 0.0,
+                    available_animations: animations.available_animations,
+                    skeleton: animations.skeleton,
+                }),
+                true,
+            )
         } else {
-            gpu_mesh = Self::load_static_mesh(
-                primative,
-                &buffers,
-                self.allocator.clone(),
-                self.device.clone(),
-            );
-            animated = None;
-            is_animated = false;
-        }
+            (
+                Self::load_static_mesh(
+                    primative,
+                    &buffers,
+                    self.allocator.clone(),
+                    self.device.clone(),
+                ),
+                None,
+                false,
+            )
+        };
         self.meshes.push(Some(gpu_mesh));
 
         (
@@ -1116,7 +1117,7 @@ impl ResourceManager {
 
     fn load_static_mesh(
         primative: &gltf::Primitive,
-        buffers: &Vec<gltf::buffer::Data>,
+        buffers: &[gltf::buffer::Data],
         allocator: SharedAllocator,
         device: Arc<ash::Device>,
     ) -> GpuMesh {
@@ -1182,7 +1183,7 @@ impl ResourceManager {
 
     fn load_animated_mesh(
         primative: &gltf::Primitive,
-        buffers: &Vec<gltf::buffer::Data>,
+        buffers: &[gltf::buffer::Data],
         allocator: SharedAllocator,
         device: Arc<ash::Device>,
         gltf_joint_to_engine: &HashMap<usize, usize>,
@@ -1292,6 +1293,7 @@ impl ResourceManager {
 }
 
 impl GpuTexture {
+    #[allow(clippy::too_many_arguments)]
     pub fn update_subimage(
         &mut self,
         patch: DynamicImage,
@@ -1340,7 +1342,7 @@ impl GpuTexture {
         staging_mem
             .mapped_slice_mut()
             .unwrap()
-            .write(image.as_bytes())
+            .write_all(image.as_bytes())
             .unwrap();
 
         let subresource_range = vk::ImageSubresourceRange {
@@ -1535,7 +1537,7 @@ impl GpuTexture {
         staging_mem
             .mapped_slice_mut()
             .unwrap()
-            .write(&image_bytes)
+            .write_all(&image_bytes)
             .unwrap();
 
         let subresource_range = vk::ImageSubresourceRange {
@@ -1687,6 +1689,7 @@ impl GpuTexture {
             allocator: allocator.clone(),
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn create_2d(
         format: TextureFormat,
         allocator: SharedAllocator,

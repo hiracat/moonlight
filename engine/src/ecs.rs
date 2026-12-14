@@ -554,6 +554,7 @@ impl<'a> DynQuery<'a> {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn next(&mut self) -> Option<(EntityId, &Vec<*const [u8]>, &Vec<Option<*const [u8]>>)> {
         self.req_results.clear();
         self.opt_results.clear();
@@ -650,6 +651,7 @@ impl<'a> DynQueryMut<'a> {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn next(&mut self) -> Option<(EntityId, &Vec<*mut [u8]>, &Vec<Option<*mut [u8]>>)> {
         self.req_results.clear();
         self.opt_results.clear();
@@ -965,6 +967,7 @@ pub struct QueryInfo {
 }
 
 impl World {
+    #[allow(clippy::type_complexity)]
     pub(crate) fn dyn_query_mut(
         &mut self,
         query_info: &QueryInfo,
@@ -1261,7 +1264,7 @@ fn id_reuse_after_despawn() {
 
     // adding components to e2 should work cleanly
     world.add(e2, 99u32).unwrap();
-    for (e, (val,)) in world.query::<(u32,)>() {
+    for (_, (val,)) in world.query::<(u32,)>() {
         assert_eq!(*val, 99u32, "should only see e2's component, not e1's");
     }
 
@@ -1326,7 +1329,7 @@ fn correctness() {
         // Add components of different types
         world.add(entity, String::from("test")).unwrap();
         world.add(entity, 42u32).unwrap();
-        world.add(entity, 3.14f64).unwrap();
+        world.add(entity, std::f64::consts::PI).unwrap();
         world.add(entity, true).unwrap();
 
         // Test querying single entity with all required components
@@ -1335,8 +1338,8 @@ fn correctness() {
             assert_eq!(e, entity);
             assert_eq!(s, "test");
             assert_eq!(*n, 42u32);
-            assert_eq!(*f, 3.14f64);
-            assert_eq!(*b, true);
+            assert_eq!(*f, std::f64::consts::PI);
+            assert!(*b);
             found = true;
         }
         assert!(found, "Should find the single entity with all components");
@@ -1452,7 +1455,7 @@ fn correctness() {
 
         // Verify partial mutation worked, strings unchanged
         for (e, (num, text)) in world.query::<(Req<u32>, Req<String>)>() {
-            let expected_num = (e.0 as u32) * 10;
+            let expected_num = e.0 * 10;
             assert_eq!(*num, expected_num);
             assert!(text.starts_with("original-"), "String should be unchanged");
         }
@@ -1692,9 +1695,9 @@ fn correctness() {
             let i = *id as usize;
 
             // Verify optional component presence matches creation pattern
-            assert_eq!(s_opt.is_some(), i % 2 == 0);
-            assert_eq!(f_opt.is_some(), i % 3 == 0);
-            assert_eq!(b_opt.is_some(), i % 5 == 0);
+            assert_eq!(s_opt.is_some(), i.is_multiple_of(2));
+            assert_eq!(f_opt.is_some(), i.is_multiple_of(3));
+            assert_eq!(b_opt.is_some(), i.is_multiple_of(5));
 
             if s_opt.is_some() && f_opt.is_some() && b_opt.is_some() {
                 entities_with_all_optionals += 1;
@@ -2144,7 +2147,7 @@ fn not_filter_large_scale_mutable() {
     // Verify mutations
     for (e, (num, flt, _str)) in world.query::<(Req<u32>, Req<f64>, Opt<String>)>() {
         let i = e.0 as usize;
-        if i % 4 == 0 {
+        if i.is_multiple_of(4) {
             // These should NOT be mutated
             assert_eq!(*num, i as u32, "Excluded entity should not be mutated");
             assert_eq!(*flt, i as f64, "Excluded entity should not be mutated");
@@ -2313,7 +2316,7 @@ fn not_filter_nested_queries() {
             0,
             "Outer entity should not be divisible by 3"
         );
-        assert_eq!(*outer_num, outer_e.0 as u32);
+        assert_eq!(*outer_num, outer_e.0);
     }
 
     let expected_outer = 10 - (10 / 3) - 1; // 10 total - 3 excluded (0, 3, 6, 9)

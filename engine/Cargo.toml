@@ -22,7 +22,6 @@ inventory = "0.3.22"
 proc-macros = { path = "../proc-macros", features = ["internal"] }
 educe = "0.6.0"
 tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
 
 
 [dev-dependencies]

@@ -5,8 +5,6 @@ use proc_macros::LuaVal;
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
-use tracing_subscriber::filter::Directive;
-use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::reload;
 use ultraviolet::Bivec3;
 
@@ -16,7 +14,7 @@ use moonlight::{
     core::{App, Controllable, Engine, Keyboard, MouseState, System, TerrainMap},
     ecs::{OptM, ReqM, World},
     physics::{Collider, Obb, RigidBody},
-    resources::{self, Material, Skybox},
+    resources::{self, Skybox},
 };
 use proc_macros::LuaRef;
 use tracing::{trace, warn};
@@ -856,7 +854,7 @@ fn player_update(world: &mut World, delta_time: f32) {
         let face_direction = {
             // rotor 2: spins to face movement direction — only yaw, no pitch/roll
             let forward = Vec3::new(0.0, 0.0, -1.0);
-            let yaw = if delta_v.dot(forward) < -1.0 + 1e-6 {
+            let _yaw = if delta_v.dot(forward) < -1.0 + 1e-6 {
                 // moving exactly backwards — rotate 180° around Y
                 Rotor3::from_angle_plane(PI, Bivec3::from_normalized_axis(Vec3::unit_y()))
             } else {

@@ -175,9 +175,7 @@ pub fn create_semaphores(device: &ash::Device, count: usize) -> Vec<vk::Semaphor
 /// ## Args
 /// - **descriptor_pool**: Pool for descriptor set allocation
 /// - **attachment_layout**: Descriptor set layout defining binding structure
-/// - **binding_index**: Binding indices for each attachment type (length must be
-/// attachments.len())
-
+/// - **binding_index**: Binding indices for each attachment type (length must be attachments.len())
 pub fn create_attachment_descriptor_sets(
     device: &ash::Device,
     sampler: vk::Sampler,

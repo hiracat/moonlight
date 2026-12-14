@@ -1,11 +1,10 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    ffi::CString,
     fmt,
     sync::Arc,
 };
 
-use ash::vk::{self, Handle};
+use ash::vk::{self};
 use educe::Educe;
 use rspirv_reflect as rr;
 
@@ -733,6 +732,7 @@ impl DescriptorWriteBuilder<'_> {
         descriptor_set
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn add_ssbo(
         &mut self,
         resource_manager: &mut ResourceManager,

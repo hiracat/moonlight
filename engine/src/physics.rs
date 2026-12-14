@@ -163,24 +163,21 @@ fn aabb_vs_aabb(from: &Aabb, to: &Aabb, from_tr: &Transform, to_tr: &Transform) 
         return None;
     }
 
-    let x;
-    let y;
-    let z;
-    if overlap_pos_x >= overlap_neg_x {
-        x = overlap_neg_x
+    let x = if overlap_pos_x >= overlap_neg_x {
+        overlap_neg_x
     } else {
-        x = -overlap_pos_x
-    }
-    if overlap_pos_y >= overlap_neg_y {
-        y = overlap_neg_y
+        -overlap_pos_x
+    };
+    let y = if overlap_pos_y >= overlap_neg_y {
+        overlap_neg_y
     } else {
-        y = -overlap_pos_y
-    }
-    if overlap_pos_z >= overlap_neg_z {
-        z = overlap_neg_z
+        -overlap_pos_y
+    };
+    let z = if overlap_pos_z >= overlap_neg_z {
+        overlap_neg_z
     } else {
-        z = -overlap_pos_z
-    }
+        -overlap_pos_z
+    };
     if x.abs() < y.abs() && x.abs() < z.abs() {
         Some(Vec3::new(x, 0.0, 0.0))
     } else if y.abs() < z.abs() {

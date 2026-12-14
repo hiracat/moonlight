@@ -11,7 +11,7 @@
 //!
 //! Run with `cargo bench` (or `cargo bench -- query_mut` to filter).
 
-use std::hint::black_box;
+use std::{f64::consts::PI, hint::black_box};
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use moonlight::ecs::{EntityId, Opt, OptM, Req, ReqM, World};
@@ -26,7 +26,7 @@ fn build_world(n: usize) -> (World, Vec<EntityId>) {
     let mut ids = Vec::with_capacity(n);
     for i in 0..n {
         let e = world.spawn_unnamed();
-        world.add(e, (3.14f64, 1u32)).unwrap();
+        world.add(e, (PI, 1u32)).unwrap();
         world.add(e, [1.0f64; 16]).unwrap();
         world.add(e, "hello").unwrap();
         if i % 2 == 0 {
@@ -47,7 +47,7 @@ fn bench_spawn_add(c: &mut Criterion) {
                 let mut world = World::init();
                 for _ in 0..n {
                     let e = world.spawn_unnamed();
-                    world.add(e, (3.14f64, 42u32)).unwrap();
+                    world.add(e, (PI, 42u32)).unwrap();
                     world.add(e, [1.0f64; 16]).unwrap();
                     world.add(e, "hello").unwrap();
                 }
