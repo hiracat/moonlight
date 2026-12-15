@@ -312,13 +312,6 @@ pub struct ImportedImageBinding {
 }
 
 impl CompiledRenderGraph {
-    pub fn get_image_info(&self, id: &ImageId) -> vk::DescriptorImageInfo {
-        vk::DescriptorImageInfo {
-            sampler: self.sampler,
-            image_view: self.get_view_from_id(id),
-            image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        }
-    }
     pub fn compile(
         graph: &RenderGraph,
         device: Arc<ash::Device>,

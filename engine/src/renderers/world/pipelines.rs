@@ -141,10 +141,6 @@ impl PipelineManager {
             .expect("all pipeline handles should have valid pipeline indices")
     }
 
-    pub fn all_pipelines(&self) -> impl Iterator<Item = (PipelineHandle, &PipelineBundle)> {
-        Self::iter_pipelines(&self.pipelines)
-    }
-
     pub fn iter_pipelines(
         pipelines: &[PipelineBundle],
     ) -> impl Iterator<Item = (PipelineHandle, &PipelineBundle)> {
@@ -215,9 +211,14 @@ pub fn create_builtin_graphics_pipelines(
     device: Arc<ash::Device>,
     allocator: SharedAllocator,
     swapchain_image_format: vk::Format,
-    depth_format: vk::Format,
-    color_attachment_formats: &[vk::Format],
 ) -> (RenderGraph, PipelineManager, ImageId) {
+    let depth_format = vk::Format::D32_SFLOAT;
+    let color_attachment_formats = &[
+        vk::Format::A2B10G10R10_UNORM_PACK32,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Format::R32G32B32A32_SFLOAT,
+        vk::Format::R32G32B32A32_SFLOAT,
+    ];
     let geometry_desc = GraphicsPipelineDesc::new()
         .vertex_input(VertexInputState::per_vertex::<Vertex>())
         .color_targets(color_attachment_formats)
@@ -386,7 +387,7 @@ pub fn create_builtin_graphics_pipelines(
                     if !mesh.animated {
                         continue;
                     }
-                    if let Some(ref material) = material
+                    if let Some(material) = &material
                         && material.alpha_clip.is_some()
                     {
                         continue;
@@ -1957,42 +1958,6 @@ pub fn get_pipeline_data_slang(
     let stage_descriptor_sets = shader_reflection.get_descriptor_sets().unwrap();
 
     GetPipelineDataSlangResult(stages, stage_descriptor_sets)
-}
-
-pub fn get_compute_data(
-    device: Arc<ash::Device>,
-    compute_path: &path::Path,
-) -> (
-    ShaderStage,
-    BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
-) {
-    let (compute_code, compute_reflection) = load_path_data(compute_path);
-    assert_eq!(
-        compute_reflection.0.entry_points.len(),
-        1,
-        "only single entry point supported"
-    );
-    let compute_module_create_info = vk::ShaderModuleCreateInfo {
-        p_code: compute_code.as_ptr(),
-        code_size: compute_code.len() * 4,
-        ..Default::default()
-    };
-    let compute_module = unsafe {
-        device
-            .create_shader_module(&compute_module_create_info, None)
-            .unwrap()
-    };
-    let compute_stage = ShaderStage {
-        module: Arc::new(ShaderModule {
-            shader: compute_module,
-            device: device.clone(),
-        }),
-        kind: vk::ShaderStageFlags::COMPUTE,
-        entry_point: CString::from_str("main").unwrap(),
-        specalization_info: None,
-    };
-    let compute_descriptor_sets = compute_reflection.get_descriptor_sets().unwrap();
-    (compute_stage, compute_descriptor_sets)
 }
 
 /*-------------------SHADER REFLECTION----------------

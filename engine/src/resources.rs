@@ -1273,23 +1273,6 @@ impl ResourceManager {
     pub(crate) fn get_texture(&mut self, tex: Texture) -> Option<&GpuTexture> {
         self.textures.get(tex.id).and_then(|m| m.as_ref())
     }
-    pub(crate) fn allocate_temp_descriptor_set(
-        &mut self,
-        set_layout: vk::DescriptorSetLayout,
-        pool: vk::DescriptorPool,
-    ) -> vk::DescriptorSet {
-        let allocate_info = vk::DescriptorSetAllocateInfo {
-            descriptor_pool: pool,
-            p_set_layouts: &set_layout,
-            descriptor_set_count: 1,
-            ..Default::default()
-        };
-        unsafe {
-            self.device
-                .allocate_descriptor_sets(&allocate_info)
-                .unwrap()[0]
-        }
-    }
 }
 
 impl GpuTexture {
