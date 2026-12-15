@@ -18,8 +18,7 @@ use winit::dpi::PhysicalSize;
 use crate::renderers::world::draw::FRAMES_IN_FLIGHT;
 use crate::renderers::world::pipelines::{
     ColorBlendState, DepthStencilState, GraphicsPipelineDesc, InputAssemblyState, MultisampleState,
-    RasterState, ShaderStage, VertexInputState, create_graphics_pipeline,
-    create_pipeline_layout_from_slang,
+    RasterState, VertexInputState, create_graphics_pipeline, create_pipeline_layout_from_slang,
 };
 use crate::renderers::world::swapchain::SwapchainResources;
 use crate::resources::{self, GpuTexture};
@@ -411,9 +410,8 @@ impl UIRenderer {
             color_attachment_formats: vec![swapchain_format],
             depth_attachment_format: None,
         };
-        let refs: Vec<&ShaderStage> = shaders.0.iter().collect();
         (
-            create_graphics_pipeline(&device, desc, &refs, shaders.1).unwrap(),
+            create_graphics_pipeline(&device, desc, &shaders.0, shaders.1).unwrap(),
             shaders.1,
             shaders.2,
         )

@@ -23,7 +23,7 @@ struct SetKey {
     bindings: Vec<MergedBinding>,
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Clone)]
 pub struct BindingHandle {
     pipeline: PipelineHandle,
     set_index: u32,
@@ -130,7 +130,10 @@ impl DescriptorManager {
         binding_index: u32,
         data: BindingData,
     ) -> BindingHandle {
-        let pipeline_resources = &mut self.pipeline_resources.get_mut(&pipeline).unwrap();
+        let pipeline_resources = &mut self
+            .pipeline_resources
+            .get_mut(&pipeline)
+            .unwrap_or_else(|| panic!("failed with pipeline {:?}", pipeline));
         let vec = pipeline_resources
             .requested_bind_cmds
             .entry(set_index)
@@ -478,7 +481,7 @@ impl DescriptorManager {
                 )
                 .unwrap()
         };
-        set_name(pipeline_layout, pipeline_handle.name);
+        set_name(pipeline_layout, &pipeline_handle.name);
 
         self.pipeline_resources.insert(
             pipeline_handle,

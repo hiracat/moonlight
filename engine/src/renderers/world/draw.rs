@@ -2,7 +2,7 @@
 
 use super::pipelines::create_builtin_graphics_pipelines;
 use crate::ecs::World;
-use crate::renderers::world::descriptors::{BindingHandle, DescriptorManager};
+use crate::renderers::world::descriptors::BindingHandle;
 use crate::renderers::world::pipelines::{PipelineHandle, PipelineManager};
 use crate::renderers::world::rendergraph::{
     CompiledRenderGraph, GraphCommand, ImageId, ImportedImageBinding, RenderGraph,
@@ -35,8 +35,6 @@ pub struct WorldRenderer {
     pub rendergraph_config: RenderGraph,
     // one per swapchain image
     pub graph: Vec<CompiledRenderGraph>,
-
-    pub descriptor_manager: [DescriptorManager; FRAMES_IN_FLIGHT],
 
     device: Arc<ash::Device>,
 }
@@ -80,7 +78,7 @@ impl WorldRenderer {
         swapchain_image_index: usize,
         frame_in_flight: usize,
     ) {
-        self.descriptor_manager[frame_in_flight].begin_frame();
+        self.pipeline_manager.descriptor_managers[frame_in_flight].begin_frame();
         let jobs =
             self.setup_gpu_build_draw_jobs(resource_manager, world, frame_in_flight, window_size);
         let scissor = vk::Rect2D {
@@ -193,12 +191,13 @@ impl WorldRenderer {
                         PipelineJob::Graphics(draw_jobs) => {
                             for job in draw_jobs {
                                 let (pipeline_layout, set_layout) =
-                                    &self.descriptor_manager[frame_in_flight].bind(
-                                        resource_manager,
-                                        graph,
-                                        *pipeline_handle,
-                                        &job.descriptor_sets,
-                                    );
+                                    &self.pipeline_manager.descriptor_managers[frame_in_flight]
+                                        .bind(
+                                            resource_manager,
+                                            graph,
+                                            pipeline_handle.clone(),
+                                            &job.descriptor_sets,
+                                        );
                                 unsafe {
                                     device.cmd_bind_descriptor_sets(
                                         command_buffer,
@@ -244,10 +243,10 @@ impl WorldRenderer {
                         }
                         PipelineJob::Compute(compute_dispatch) => {
                             let (pipeline_layout, descriptor_sets) =
-                                &self.descriptor_manager[frame_in_flight].bind(
+                                &self.pipeline_manager.descriptor_managers[frame_in_flight].bind(
                                     resource_manager,
                                     graph,
-                                    *pipeline_handle,
+                                    pipeline_handle.clone(),
                                     &compute_dispatch.bindings,
                                 );
                             unsafe {
@@ -289,15 +288,19 @@ impl WorldRenderer {
     ) -> HashMap<PipelineHandle, PipelineJob> {
         let mut jobs: HashMap<PipelineHandle, PipelineJob> = HashMap::new();
 
-        for (handle, pipeline) in self.pipeline_manager.all_pipelines() {
+        // weird bs to satisfy the borrow checker, i should probably clean this up in some better
+        // way but im not sure how right now
+        let pm = &mut self.pipeline_manager;
+        let descriptor_manager = &mut pm.descriptor_managers[frame_in_flight];
+        for (handle, pipeline) in PipelineManager::iter_pipelines(&pm.pipelines) {
             let job_set = (pipeline.write_data_and_build_draw_jobs)(
                 world,
                 resource_manager,
-                &mut self.descriptor_manager[frame_in_flight],
-                handle,
+                descriptor_manager,
+                handle.clone(),
                 extent,
             );
-            jobs.insert(handle, job_set);
+            jobs.insert(handle.clone(), job_set);
         }
         jobs
     }
@@ -309,14 +312,13 @@ impl WorldRenderer {
             vk::Format::R16G16B16A16_SFLOAT,
             vk::Format::R32G32B32A32_SFLOAT,
         ];
-        let (graph, pipelines, descriptor_managers, final_color) =
-            create_builtin_graphics_pipelines(
-                context.device.clone(),
-                context.allocator(),
-                swapchain_resources.swapchain_image_format.format,
-                vk::Format::D32_SFLOAT,
-                &color_formats,
-            );
+        let (graph, pipelines, final_color) = create_builtin_graphics_pipelines(
+            context.device.clone(),
+            context.allocator(),
+            swapchain_resources.swapchain_image_format.format,
+            vk::Format::D32_SFLOAT,
+            &color_formats,
+        );
 
         let mut graphs = Vec::new();
         for i in 0..swapchain_resources.swapchain_images.len() {
@@ -342,7 +344,6 @@ impl WorldRenderer {
         }
 
         WorldRenderer {
-            descriptor_manager: descriptor_managers,
             swapchain_image_id: final_color,
             graph: graphs,
             rendergraph_config: graph,

@@ -14,7 +14,6 @@ use bytemuck::bytes_of;
 use educe::Educe;
 use egui::TextBuffer;
 use rspirv_reflect::rspirv::dr::Instruction;
-use rspirv_reflect::spirv::ImageChannelOrder::Depth;
 use rspirv_reflect::{self as rr, Reflection};
 use ultraviolet::{Vec3, Vec4};
 
@@ -40,109 +39,125 @@ use crate::{
     ecs::Req,
     renderers::world::draw::DrawJob,
 };
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct PipelineHandle {
     pub is_compute: bool,
-    pub name: &'static str,
+    pub name: String,
     arr_index: usize,
 }
 
 #[derive(Educe)]
 #[educe(Debug)]
 pub struct PipelineManager {
-    pipelines: Vec<Option<PipelineBundle>>,
-    pipeline_names: Vec<&'static str>,
+    pub pipelines: Vec<PipelineBundle>,
+    pub descriptor_managers: [DescriptorManager; FRAMES_IN_FLIGHT],
     #[educe(Debug(ignore))]
-    device: Arc<ash::Device>,
+    pub device: Arc<ash::Device>,
 }
 impl PipelineManager {
-    fn new(device: Arc<ash::Device>) -> Self {
+    fn new(device: Arc<ash::Device>, allocator: &SharedAllocator) -> Self {
+        let descriptor_managers: Vec<DescriptorManager> = (0..FRAMES_IN_FLIGHT)
+            .map(|_| DescriptorManager::new(device.clone(), allocator.clone()))
+            .collect();
         Self {
-            pipeline_names: Vec::new(),
+            descriptor_managers: descriptor_managers.try_into().unwrap(),
             pipelines: Vec::new(),
             device,
         }
     }
-    fn allocate_handle(&mut self, name: &'static str) -> PipelineHandle {
-        self.pipelines.push(None);
-        self.pipeline_names.push(name);
-        PipelineHandle {
-            is_compute: false,
-            name,
-            arr_index: self.pipelines.len() - 1,
-        }
-    }
-    fn allocate_compute_handle(&mut self, name: &'static str) -> PipelineHandle {
-        self.pipelines.push(None);
-        self.pipeline_names.push(name);
-        PipelineHandle {
-            is_compute: true,
-            name,
-            arr_index: self.pipelines.len() - 1,
-        }
-    }
-    fn add_compute_pipeline(
+    #[tracing::instrument(skip_all, fields(name = %name))]
+    fn graphics_pipeline(
         &mut self,
-        handle: PipelineHandle,
-        shader: &ShaderStage,
-        layout: vk::PipelineLayout,
-        pipeline_fn: PipelineFn,
-    ) {
-        assert!(handle.is_compute);
-
-        let pipeline = create_compute_pipeline(&self.device, shader, layout).unwrap();
-
-        let bundle = PipelineBundle {
-            name: handle.name,
-            pipeline,
-            is_compute: true,
-            write_data_and_build_draw_jobs: pipeline_fn,
-            device: self.device.clone(),
-        };
-        self.pipelines[handle.arr_index] = Some(bundle);
-    }
-    #[tracing::instrument(skip_all, fields(name = %handle.name))]
-    fn add_pipeline(
-        &mut self,
-        handle: PipelineHandle,
+        name: &str,
+        path: &path::Path,
+        vertex_entry: &str,
+        fragment_entry: &str,
         desc: &GraphicsPipelineDesc,
-        shaders: &[&ShaderStage],
-        layout: vk::PipelineLayout,
         pipeline_fn: PipelineFn,
-    ) {
-        assert!(!handle.is_compute);
-        let pipeline = create_graphics_pipeline(&self.device, desc, shaders, layout).unwrap();
-        set_name(pipeline, handle.name);
+    ) -> PipelineHandle {
+        let handle = PipelineHandle {
+            is_compute: false,
+            name: name.to_string(),
+            arr_index: self.pipelines.len(),
+        };
+        let result =
+            get_pipeline_data_slang(self.device.clone(), path, &[vertex_entry, fragment_entry]);
+        let layout = self.descriptor_managers[0].add_pipeline(
+            handle.clone(),
+            result.1.clone(),
+            result.1.clone(),
+        );
+
+        for dm in self.descriptor_managers.iter_mut().skip(1) {
+            dm.add_pipeline(handle.clone(), result.1.clone(), result.1.clone());
+        }
+        let pipeline = create_graphics_pipeline(&self.device, desc, &result.0, layout).unwrap();
+        set_name(pipeline, &handle.name);
 
         let bundle = PipelineBundle {
-            name: handle.name,
+            name: handle.name.clone(),
             is_compute: false,
             pipeline,
             write_data_and_build_draw_jobs: pipeline_fn,
             device: self.device.clone(),
         };
-        self.pipelines[handle.arr_index] = Some(bundle);
+        self.pipelines.push(bundle);
+        handle
+    }
+    #[tracing::instrument(skip_all, fields(name = %name))]
+    fn compute_pipeline(
+        &mut self,
+        name: &str,
+        path: &path::Path,
+        entry: &str,
+        pipeline_fn: PipelineFn,
+    ) -> PipelineHandle {
+        let handle = PipelineHandle {
+            is_compute: true,
+            name: name.to_string(),
+            arr_index: self.pipelines.len(),
+        };
+        let result = get_pipeline_data_slang(self.device.clone(), path, &[entry]);
+        let layout = self.descriptor_managers[0].add_compute(handle.clone(), result.1.clone());
+        for dm in self.descriptor_managers.iter_mut().skip(1) {
+            dm.add_compute(handle.clone(), result.1.clone());
+        }
+        let pipeline = create_compute_pipeline(&self.device, &result.0[0], layout).unwrap();
+        set_name(pipeline, &handle.name);
+
+        let bundle = PipelineBundle {
+            name: handle.name.clone(),
+            is_compute: true,
+            pipeline,
+            write_data_and_build_draw_jobs: pipeline_fn,
+            device: self.device.clone(),
+        };
+        self.pipelines.push(bundle);
+        handle
     }
     pub fn get(&self, pipeline_handle: &PipelineHandle) -> &PipelineBundle {
-        self.pipelines[pipeline_handle.arr_index]
-            .as_ref()
-            .expect("all pipeline handles should have valid pipelines")
-    }
-    pub fn all_pipelines(&self) -> impl Iterator<Item = (PipelineHandle, &PipelineBundle)> {
         self.pipelines
-            .iter()
-            .enumerate()
-            .filter_map(|(index, bundle)| {
-                let bundle = bundle.as_ref()?;
-                Some((
-                    PipelineHandle {
-                        is_compute: bundle.is_compute,
-                        arr_index: index,
-                        name: bundle.name,
-                    },
-                    bundle,
-                ))
-            })
+            .get(pipeline_handle.arr_index)
+            .expect("all pipeline handles should have valid pipeline indices")
+    }
+
+    pub fn all_pipelines(&self) -> impl Iterator<Item = (PipelineHandle, &PipelineBundle)> {
+        Self::iter_pipelines(&self.pipelines)
+    }
+
+    pub fn iter_pipelines(
+        pipelines: &[PipelineBundle],
+    ) -> impl Iterator<Item = (PipelineHandle, &PipelineBundle)> {
+        pipelines.iter().enumerate().map(|(index, bundle)| {
+            (
+                PipelineHandle {
+                    is_compute: bundle.is_compute,
+                    arr_index: index,
+                    name: bundle.name.clone(),
+                },
+                bundle,
+            )
+        })
     }
 }
 
@@ -171,7 +186,7 @@ type PipelineFn = Box<
 #[derive(Educe)]
 #[educe(Debug)]
 pub struct PipelineBundle {
-    pub name: &'static str,
+    pub name: String,
     pub pipeline: vk::Pipeline,
     is_compute: bool,
 
@@ -202,12 +217,7 @@ pub fn create_builtin_graphics_pipelines(
     swapchain_image_format: vk::Format,
     depth_format: vk::Format,
     color_attachment_formats: &[vk::Format],
-) -> (
-    RenderGraph,
-    PipelineManager,
-    [DescriptorManager; FRAMES_IN_FLIGHT],
-    ImageId,
-) {
+) -> (RenderGraph, PipelineManager, ImageId) {
     let geometry_desc = GraphicsPipelineDesc::new()
         .vertex_input(VertexInputState::per_vertex::<Vertex>())
         .color_targets(color_attachment_formats)
@@ -245,124 +255,8 @@ pub fn create_builtin_graphics_pipelines(
             depth_format,
             DepthStencilState::reversed_z(false).compare(vk::CompareOp::EQUAL),
         );
-    // --- reflect shaders ---
-    let raw_geometry_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/geometry.spv"),
-        &[
-            "staticVertMain",
-            "animatedVertMain",
-            "clippedFragMain",
-            "fragMain",
-        ],
-    );
-    let static_geometry_stages = vec![&raw_geometry_data.0[0], &raw_geometry_data.0[3]];
-    let animated_geometry_stages = vec![&raw_geometry_data.0[1], &raw_geometry_data.0[3]];
-    let clipped_geometry_stages = vec![&raw_geometry_data.0[0], &raw_geometry_data.0[2]];
-    let terrain_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/terrain.spv"),
-        &["vertMain", "fragMain"],
-    );
-    let ambient_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/ambient.spv"),
-        &["vertMain", "fragMain"],
-    );
-    let tonemap_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/tonemap.spv"),
-        &["vertMain", "fragMain"],
-    );
-    let directional_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/directional.spv"),
-        &["vertMain", "fragMain"],
-    );
-    let point_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/point.spv"),
-        &["vertMain", "fragMain"],
-    );
 
-    let skybox_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/skybox.spv"),
-        &["vertMain", "fragMain"],
-    );
-    let invert_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/invert_color.spv"),
-        &["compMain"],
-    );
-    let radiance_data = get_pipeline_data_slang(
-        device.clone(),
-        Path::new("shaders/compute_cascade.spv"),
-        &["compMain"],
-    );
-    let mut pipeline_manager = PipelineManager::new(device.clone());
-
-    // --- allocate handles ---
-    let static_geometry = pipeline_manager.allocate_handle("static_geometry");
-    let animated_geometry = pipeline_manager.allocate_handle("animated_geometry");
-    let clipped_geometry = pipeline_manager.allocate_handle("clipped_geometry");
-    let terrain = pipeline_manager.allocate_handle("terrain");
-    let ambient = pipeline_manager.allocate_handle("ambient");
-    let tonemap = pipeline_manager.allocate_handle("tonemap");
-    let directional = pipeline_manager.allocate_handle("directional");
-    let point = pipeline_manager.allocate_handle("point");
-    let skybox = pipeline_manager.allocate_handle("skybox");
-
-    let invert_comp = pipeline_manager.allocate_compute_handle("invert");
-
-    // --- build descriptor managers, get layouts ---
-    let mut descriptor_managers: Vec<DescriptorManager> = (0..FRAMES_IN_FLIGHT)
-        .map(|_| DescriptorManager::new(device.clone(), allocator.clone()))
-        .collect();
-
-    let mut register = |handle: PipelineHandle,
-                        vert: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
-                        frag: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>|
-     -> vk::PipelineLayout {
-        let layout = descriptor_managers[0].add_pipeline(handle, vert.clone(), frag.clone());
-        for dm in descriptor_managers.iter_mut().skip(1) {
-            dm.add_pipeline(handle, vert.clone(), frag.clone());
-        }
-        layout
-    };
-
-    let static_geometry_layout = register(
-        static_geometry,
-        raw_geometry_data.1.clone(),
-        raw_geometry_data.1.clone(),
-    );
-    let animated_geometry_layout = register(
-        animated_geometry,
-        raw_geometry_data.1.clone(),
-        raw_geometry_data.1.clone(),
-    );
-    let clipped_geometry_layout = register(
-        clipped_geometry,
-        raw_geometry_data.1.clone(),
-        raw_geometry_data.1.clone(),
-    );
-    let terrain_layout = register(terrain, terrain_data.1.clone(), terrain_data.1.clone());
-    let ambient_layout = register(ambient, ambient_data.1.clone(), ambient_data.1);
-    let tonemap_layout = register(tonemap, tonemap_data.1.clone(), tonemap_data.1.clone());
-    let directional_layout = register(directional, directional_data.1.clone(), directional_data.1);
-    let _point_layout = register(point, point_data.1.clone(), point_data.1.clone());
-    let skybox_layout = register(skybox, skybox_data.1.clone(), skybox_data.1.clone());
-
-    let mut register_comp = |handle: PipelineHandle,
-                             comp: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>|
-     -> vk::PipelineLayout {
-        let layout = descriptor_managers[0].add_compute(handle, comp.clone());
-        for dm in descriptor_managers.iter_mut().skip(1) {
-            dm.add_compute(handle, comp.clone());
-        }
-        layout
-    };
-    let invert_layout = register_comp(invert_comp, invert_data.1);
+    let mut pipeline_manager = PipelineManager::new(device.clone(), &allocator);
 
     let mut graph = RenderGraph::new();
 
@@ -396,11 +290,12 @@ pub fn create_builtin_graphics_pipelines(
     let position_id = position.id;
     let hdr_color_id = hdr_color.id;
 
-    pipeline_manager.add_pipeline(
-        static_geometry,
+    let static_geometry = pipeline_manager.graphics_pipeline(
+        "static_geometry",
+        Path::new("shaders/geometry.spv"),
+        "staticVertMain",
+        "fragMain",
         &geometry_desc,
-        &static_geometry_stages,
-        static_geometry_layout,
         Box::new(
             |world: &mut World,
              _resource_manager: &mut ResourceManager,
@@ -411,7 +306,7 @@ pub fn create_builtin_graphics_pipelines(
                 let camera = world.get_resource::<Camera>().unwrap();
 
                 let camera_handle = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     0,
                     BindingData::Uniform {
@@ -433,7 +328,7 @@ pub fn create_builtin_graphics_pipelines(
                     }
 
                     let model_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         0,
                         0,
                         BindingData::Uniform {
@@ -441,7 +336,7 @@ pub fn create_builtin_graphics_pipelines(
                         },
                     );
                     let image_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         2,
                         0,
                         BindingData::Texture {
@@ -451,7 +346,7 @@ pub fn create_builtin_graphics_pipelines(
 
                     jobs.push(DrawJob {
                         mesh: DrawStyle::Mesh(*mesh),
-                        descriptor_sets: vec![model_handle, camera_handle, image_handle],
+                        descriptor_sets: vec![model_handle, camera_handle.clone(), image_handle],
                     });
                 }
 
@@ -460,11 +355,12 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
-    pipeline_manager.add_pipeline(
-        animated_geometry,
+    let animated_geometry = pipeline_manager.graphics_pipeline(
+        "animated geometry",
+        Path::new("shaders/geometry.spv"),
+        "animatedVertMain",
+        "fragMain",
         &animated_geometry_desc,
-        &animated_geometry_stages,
-        animated_geometry_layout,
         Box::new(
             |world: &mut World,
              resource_manager: &mut ResourceManager,
@@ -475,7 +371,7 @@ pub fn create_builtin_graphics_pipelines(
                 let camera = world.get_resource::<Camera>().unwrap();
 
                 let camera_handle = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     0,
                     BindingData::Uniform {
@@ -497,7 +393,7 @@ pub fn create_builtin_graphics_pipelines(
                     }
 
                     let model_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         0,
                         0,
                         BindingData::Uniform {
@@ -505,7 +401,7 @@ pub fn create_builtin_graphics_pipelines(
                         },
                     );
                     let image_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         2,
                         0,
                         BindingData::Texture {
@@ -513,7 +409,7 @@ pub fn create_builtin_graphics_pipelines(
                         },
                     );
                     let transform_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         3,
                         0,
                         BindingData::Ssbo {
@@ -523,7 +419,7 @@ pub fn create_builtin_graphics_pipelines(
                         },
                     );
                     let normal_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         3,
                         1,
                         BindingData::Ssbo {
@@ -535,7 +431,7 @@ pub fn create_builtin_graphics_pipelines(
                         mesh: DrawStyle::Mesh(*mesh),
                         descriptor_sets: vec![
                             model_handle,
-                            camera_handle,
+                            camera_handle.clone(),
                             image_handle,
                             transform_handle,
                             normal_handle,
@@ -548,11 +444,12 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
-    pipeline_manager.add_pipeline(
-        clipped_geometry,
+    let clipped_geometry = pipeline_manager.graphics_pipeline(
+        "clipped geometry",
+        Path::new("shaders/geometry.spv"),
+        "staticVertMain",
+        "clippedFragMain",
         &clipped_geometry_desc,
-        &clipped_geometry_stages,
-        clipped_geometry_layout,
         Box::new(
             |world: &mut World,
              _resource_manager: &mut ResourceManager,
@@ -563,7 +460,7 @@ pub fn create_builtin_graphics_pipelines(
                 let camera = world.get_resource::<Camera>().unwrap();
 
                 let camera_handle = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     0,
                     BindingData::Uniform {
@@ -584,7 +481,7 @@ pub fn create_builtin_graphics_pipelines(
                     }
 
                     let model_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         0,
                         0,
                         BindingData::Uniform {
@@ -592,7 +489,7 @@ pub fn create_builtin_graphics_pipelines(
                         },
                     );
                     let image_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         2,
                         0,
                         BindingData::Texture {
@@ -600,7 +497,7 @@ pub fn create_builtin_graphics_pipelines(
                         },
                     );
                     let material_handle = descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         2,
                         1,
                         BindingData::Uniform {
@@ -612,7 +509,7 @@ pub fn create_builtin_graphics_pipelines(
                         mesh: DrawStyle::Mesh(*mesh),
                         descriptor_sets: vec![
                             model_handle,
-                            camera_handle,
+                            camera_handle.clone(),
                             image_handle,
                             material_handle,
                         ],
@@ -624,12 +521,12 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
-    let terrain_refs: Vec<&ShaderStage> = terrain_data.0.iter().collect();
-    pipeline_manager.add_pipeline(
-        terrain,
+    let terrain = pipeline_manager.graphics_pipeline(
+        "terrain",
+        Path::new("shaders/terrain.spv"),
+        "vertMain",
+        "fragMain",
         &terrain_desc,
-        &terrain_refs,
-        terrain_layout,
         Box::new(
             |world: &mut World,
              _resource_manager: &mut ResourceManager,
@@ -640,7 +537,7 @@ pub fn create_builtin_graphics_pipelines(
                 let heightmap = world.get_resource::<TerrainMap>().unwrap();
 
                 let height_map_handle = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     0,
                     BindingData::Uniform {
@@ -648,7 +545,7 @@ pub fn create_builtin_graphics_pipelines(
                     },
                 );
                 let camera_handle = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     0,
                     BindingData::Uniform {
@@ -674,10 +571,10 @@ pub fn create_builtin_graphics_pipelines(
             },
         ),
     );
-    pipeline_manager.add_compute_pipeline(
-        invert_comp,
-        &invert_data.0[0],
-        invert_layout,
+    let invert_comp = pipeline_manager.compute_pipeline(
+        "invert_color",
+        Path::new("shaders/invert_color.spv"),
+        "compMain",
         Box::new(
             move |_world: &mut World,
                   _resource_manager: &mut ResourceManager,
@@ -704,12 +601,12 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
-    let directional_refs: Vec<&ShaderStage> = directional_data.0.iter().collect();
-    pipeline_manager.add_pipeline(
-        directional,
+    let _directional = pipeline_manager.graphics_pipeline(
+        "directional",
+        Path::new("shaders/directional.spv"),
+        "vertMain",
+        "fragMain",
         &lighting_desc,
-        &directional_refs,
-        directional_layout,
         Box::new(
             move |world: &mut World,
                   _resource_manager: &mut ResourceManager,
@@ -719,25 +616,25 @@ pub fn create_builtin_graphics_pipelines(
                 let directional = world.get_resource::<DirectionalLight>().unwrap();
 
                 let gbuffer_albedo = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     0,
                     BindingData::RenderGraphImage { id: albedo_id },
                 );
                 let gbuffer_normal = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     1,
                     BindingData::RenderGraphImage { id: normal_id },
                 );
                 let gbuffer_position = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     2,
                     BindingData::RenderGraphImage { id: position_id },
                 );
                 let directional_handle = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     0,
                     BindingData::Uniform {
@@ -819,12 +716,12 @@ pub fn create_builtin_graphics_pipelines(
     //     ),
     // );
 
-    let skybox_refs: Vec<&ShaderStage> = skybox_data.0.iter().collect();
-    pipeline_manager.add_pipeline(
-        skybox,
+    let skybox = pipeline_manager.graphics_pipeline(
+        "skybox",
+        Path::new("shaders/skybox.spv"),
+        "vertMain",
+        "fragMain",
         &skybox_desc,
-        &skybox_refs,
-        skybox_layout,
         Box::new(
             |world: &mut World,
              _resource_manager: &mut ResourceManager,
@@ -835,7 +732,7 @@ pub fn create_builtin_graphics_pipelines(
                 let camera = world.get_resource::<Camera>().unwrap();
 
                 let camera_handle = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     0,
                     BindingData::Uniform {
@@ -1040,9 +937,6 @@ pub fn create_builtin_graphics_pipelines(
 
         let above_id = above_image.as_ref().map(|img| img.id);
 
-        let radiance_comp = pipeline_manager.allocate_compute_handle("radiance");
-        let radiance_layout = register_comp(radiance_comp, radiance_data.1.clone());
-
         let device_clone = device.clone();
         let allocator_clone = allocator.clone();
 
@@ -1058,10 +952,10 @@ pub fn create_builtin_graphics_pipelines(
             probe_spacing,
         };
 
-        pipeline_manager.add_compute_pipeline(
-            radiance_comp,
-            &radiance_data.0[0],
-            radiance_layout,
+        let radiance_comp = pipeline_manager.compute_pipeline(
+            &format!("cascade {}", cascade_level),
+            path::Path::new("shaders/compute_cascade.spv"),
+            "compMain",
             Box::new(
                 move |world: &mut World,
                       resource_manager: &mut ResourceManager,
@@ -1221,13 +1115,13 @@ pub fn create_builtin_graphics_pipelines(
 
                     let mut bindings = vec![
                         descriptor_manager.request_bind(
-                            handle,
+                            handle.clone(),
                             0,
                             0,
                             BindingData::Texture { texture: map.map },
                         ),
                         descriptor_manager.request_bind(
-                            handle,
+                            handle.clone(),
                             0,
                             1,
                             BindingData::Uniform {
@@ -1235,13 +1129,13 @@ pub fn create_builtin_graphics_pipelines(
                             },
                         ),
                         descriptor_manager.request_bind(
-                            handle,
+                            handle.clone(),
                             1,
                             0,
                             BindingData::StorageImage { id: cascade_id },
                         ),
                         descriptor_manager.request_bind(
-                            handle,
+                            handle.clone(),
                             1,
                             1,
                             BindingData::StorageImage {
@@ -1249,7 +1143,7 @@ pub fn create_builtin_graphics_pipelines(
                             },
                         ),
                         descriptor_manager.request_bind(
-                            handle,
+                            handle.clone(),
                             2,
                             0,
                             BindingData::Uniform {
@@ -1257,7 +1151,7 @@ pub fn create_builtin_graphics_pipelines(
                             },
                         ),
                         descriptor_manager.request_bind(
-                            handle,
+                            handle.clone(),
                             3,
                             0,
                             BindingData::Uniform {
@@ -1267,7 +1161,7 @@ pub fn create_builtin_graphics_pipelines(
                     ];
 
                     bindings.push(descriptor_manager.request_bind(
-                        handle,
+                        handle.clone(),
                         2,
                         1,
                         BindingData::Ssbo {
@@ -1317,12 +1211,12 @@ pub fn create_builtin_graphics_pipelines(
             final_image_id = cascade_image.id;
         }
     }
-    let ambient_refs: Vec<&ShaderStage> = ambient_data.0.iter().collect();
-    pipeline_manager.add_pipeline(
-        ambient,
+    let ambient = pipeline_manager.graphics_pipeline(
+        "ambient",
+        path::Path::new("shaders/ambient.spv"),
+        "vertMain",
+        "fragMain",
         &ambient_desc,
-        &ambient_refs,
-        ambient_layout,
         Box::new(
             move |world: &mut World,
                   _resource_manager: &mut ResourceManager,
@@ -1360,31 +1254,31 @@ pub fn create_builtin_graphics_pipelines(
                 };
                 let camera_ubo = CameraInverseUBO::from(&camera);
                 let gbuffer_albedo = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     0,
                     BindingData::RenderGraphImage { id: albedo_id },
                 );
                 let gbuffer_normal = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     1,
                     BindingData::RenderGraphImage { id: normal_id },
                 );
                 let gbuffer_position = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     2,
                     BindingData::RenderGraphImage { id: position_id },
                 );
                 let final_color = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     0,
                     3,
                     BindingData::RenderGraphImage { id: final_image_id },
                 );
                 let radiance_info = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     0,
                     BindingData::Uniform {
@@ -1392,7 +1286,7 @@ pub fn create_builtin_graphics_pipelines(
                     },
                 );
                 let lighting_info = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     1,
                     BindingData::Uniform {
@@ -1400,7 +1294,7 @@ pub fn create_builtin_graphics_pipelines(
                     },
                 );
                 let camera_info = descriptor_manager.request_bind(
-                    handle,
+                    handle.clone(),
                     1,
                     2,
                     BindingData::Uniform {
@@ -1425,12 +1319,12 @@ pub fn create_builtin_graphics_pipelines(
         ),
     );
 
-    let tonemap_refs: Vec<&ShaderStage> = tonemap_data.0.iter().collect();
-    pipeline_manager.add_pipeline(
-        tonemap,
+    let tonemap = pipeline_manager.graphics_pipeline(
+        "tonemap",
+        path::Path::new("shaders/tonemap.spv"),
+        "vertMain",
+        "fragMain",
         &tonemap_desc,
-        &tonemap_refs,
-        tonemap_layout,
         Box::new(
             move |_world: &mut World,
                   _resource_manager: &mut ResourceManager,
@@ -1499,12 +1393,7 @@ pub fn create_builtin_graphics_pipelines(
     //     .writes(&mut final_color)
     //     .build();
 
-    (
-        graph,
-        pipeline_manager,
-        descriptor_managers.try_into().unwrap(),
-        final_color.id,
-    )
+    (graph, pipeline_manager, final_color.id)
 }
 
 /*--------------PIPELINE CREATION HELPERS-------------
@@ -1547,18 +1436,22 @@ pub struct Viewport {
     pub viewport: Vec<vk::Viewport>,
     pub scissor: Vec<vk::Rect2D>,
 }
+#[derive(Clone)]
 pub struct ShaderStage {
-    pub shader: vk::ShaderModule,
+    pub module: Arc<ShaderModule>,
     pub kind: vk::ShaderStageFlags,
     //NOTE: specalization info is like compiler injected #defines, set constants to avoid
     //recompiling shader
     pub entry_point: ffi::CString,
     pub specalization_info: Option<SpecalizationInfo>,
+}
 
+pub struct ShaderModule {
+    pub shader: vk::ShaderModule,
     device: Arc<ash::Device>,
 }
 
-impl Drop for ShaderStage {
+impl Drop for ShaderModule {
     fn drop(&mut self) {
         unsafe {
             self.device.destroy_shader_module(self.shader, None);
@@ -1750,7 +1643,7 @@ impl GraphicsPipelineDesc {
 pub fn create_graphics_pipeline(
     device: &ash::Device,
     desc: &GraphicsPipelineDesc,
-    shaders: &[&ShaderStage],
+    shaders: &[ShaderStage],
     pipeline_layout: vk::PipelineLayout,
 ) -> Result<vk::Pipeline, (vk::Pipeline, vk::Result)> {
     let mut stages = Vec::new();
@@ -1770,7 +1663,7 @@ pub fn create_graphics_pipeline(
         stages.push(vk::PipelineShaderStageCreateInfo {
             p_specialization_info: specalization_info.as_ref().map_or(ptr::null(), |info| info),
             stage: shader.kind,
-            module: shader.shader,
+            module: shader.module.shader,
             p_name: shader.entry_point.as_ptr(),
             ..Default::default()
         });
@@ -1978,7 +1871,7 @@ pub fn create_compute_pipeline(
     let stage = vk::PipelineShaderStageCreateInfo {
         p_specialization_info: specalization_info.as_ref().map_or(ptr::null(), |info| info),
         stage: shader.kind,
-        module: shader.shader,
+        module: shader.module.shader,
         p_name: shader.entry_point.as_ptr(),
         ..Default::default()
     };
@@ -2051,11 +1944,13 @@ pub fn get_pipeline_data_slang(
                 .unwrap()
         };
         let stage = ShaderStage {
-            shader: vertex_module,
+            module: Arc::new(ShaderModule {
+                shader: vertex_module,
+                device: device.clone(),
+            }),
             kind: get_shader_kind(&shader_reflection, name),
             entry_point: CString::from_str(name).unwrap(),
             specalization_info: None,
-            device: device.clone(),
         };
         stages.push(stage);
     }
@@ -2088,11 +1983,13 @@ pub fn get_compute_data(
             .unwrap()
     };
     let compute_stage = ShaderStage {
-        shader: compute_module,
+        module: Arc::new(ShaderModule {
+            shader: compute_module,
+            device: device.clone(),
+        }),
         kind: vk::ShaderStageFlags::COMPUTE,
         entry_point: CString::from_str("main").unwrap(),
         specalization_info: None,
-        device: device.clone(),
     };
     let compute_descriptor_sets = compute_reflection.get_descriptor_sets().unwrap();
     (compute_stage, compute_descriptor_sets)
@@ -2136,19 +2033,23 @@ pub fn create_pipeline_layout_from_slang(
             .unwrap()
     };
     let vertex_stage = ShaderStage {
-        shader: vertex_module,
+        module: Arc::new(ShaderModule {
+            shader: vertex_module,
+            device: device.clone(),
+        }),
         kind: ShaderStageFlags::VERTEX,
         entry_point: CString::from_str(vertex_entry).unwrap(),
         specalization_info: None,
-        device: device.clone(),
     };
 
     let fragment_stage = ShaderStage {
-        shader: fragment_module,
+        module: Arc::new(ShaderModule {
+            shader: fragment_module,
+            device: device.clone(),
+        }),
         kind: ShaderStageFlags::FRAGMENT,
         entry_point: CString::from_str(fragment_entry).unwrap(),
         specalization_info: None,
-        device: device.clone(),
     };
 
     let descriptor_sets = reflection.get_descriptor_sets().unwrap();

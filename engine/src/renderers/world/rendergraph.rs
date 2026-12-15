@@ -821,7 +821,7 @@ impl CompiledRenderGraph {
             if pipeline.pipeline.is_compute {
                 commands.push(GraphCommand::BindPipeline(
                     vk::PipelineBindPoint::COMPUTE,
-                    pipeline.pipeline,
+                    pipeline.pipeline.clone(),
                 ));
             } else {
                 commands.push(GraphCommand::BeginRendering {
@@ -830,7 +830,7 @@ impl CompiledRenderGraph {
                 });
                 commands.push(GraphCommand::BindPipeline(
                     vk::PipelineBindPoint::GRAPHICS,
-                    pipeline.pipeline,
+                    pipeline.pipeline.clone(),
                 ));
                 commands.push(GraphCommand::EndRendering);
             }
