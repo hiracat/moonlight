@@ -217,7 +217,6 @@ pub fn create_builtin_graphics_pipelines(
         vk::Format::A2B10G10R10_UNORM_PACK32,
         vk::Format::R16G16B16A16_SFLOAT,
         vk::Format::R32G32B32A32_SFLOAT,
-        vk::Format::R32G32B32A32_SFLOAT,
     ];
     let geometry_desc = GraphicsPipelineDesc::new()
         .vertex_input(VertexInputState::per_vertex::<Vertex>())

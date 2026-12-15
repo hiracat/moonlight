@@ -1,7 +1,7 @@
 /// This is for engine side components, anything that interacts with the engine in some special way
 /// is kept here, such as lights, meshes, textures and animations,
 use std::{collections::HashMap, io::Write, path::Path, sync::Arc};
-use tracing::{trace, warn};
+use tracing::{debug, trace};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
@@ -699,7 +699,7 @@ impl LinearAllocator {
         }
         let target = self.peak * 2;
         if target > self.capacity {
-            warn!(
+            debug!(
                 peak = self.peak,
                 old = self.capacity,
                 new = target,
@@ -759,7 +759,7 @@ impl LinearAllocator {
         // fold old buffer's bytes into peak before resetting, so reset() sizes next frame correctly
         self.peak = self.peak.max(self.current);
         self.current = 0;
-        warn!(
+        debug!(
             old = self.capacity,
             new = new_capacity,
             "linear allocator grew mid-frame"
