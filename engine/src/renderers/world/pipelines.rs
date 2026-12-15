@@ -758,32 +758,28 @@ pub fn create_builtin_graphics_pipelines(
     );
 
     let graph = graph
-        .add_pipeline("static_geometry")
-        .pipeline(static_geometry)
+        .add_pipeline(static_geometry)
         .writes(&mut albedo)
         .writes(&mut normal)
         .writes(&mut position)
         .writes_depth(&mut depth)
         .build();
     let graph = graph
-        .add_pipeline("animated_geometry")
-        .pipeline(animated_geometry)
+        .add_pipeline(animated_geometry)
         .writes(&mut albedo)
         .writes(&mut normal)
         .writes(&mut position)
         .writes_depth(&mut depth)
         .build();
     let graph = graph
-        .add_pipeline("clipped_geometry")
-        .pipeline(clipped_geometry)
+        .add_pipeline(clipped_geometry)
         .writes(&mut albedo)
         .writes(&mut normal)
         .writes(&mut position)
         .writes_depth(&mut depth)
         .build();
     let mut graph = graph
-        .add_pipeline("terrain")
-        .pipeline(terrain)
+        .add_pipeline(terrain)
         .writes(&mut albedo)
         .writes(&mut normal)
         .writes(&mut position)
@@ -1195,14 +1191,12 @@ pub fn create_builtin_graphics_pipelines(
 
         graph = if is_top_cascade {
             graph
-                .add_pipeline(format!("cascade_{}", cascade_level).as_str())
-                .pipeline(radiance_comp)
+                .add_pipeline(radiance_comp)
                 .writes(cascade_image)
                 .build()
         } else {
             graph
-                .add_pipeline(format!("cascade_{}", cascade_level).as_str())
-                .pipeline(radiance_comp)
+                .add_pipeline(radiance_comp)
                 .writes(cascade_image)
                 .reads(above_image.as_ref().unwrap())
                 .build()
@@ -1346,8 +1340,7 @@ pub fn create_builtin_graphics_pipelines(
     );
 
     let graph = graph
-        .add_pipeline("ambient")
-        .pipeline(ambient)
+        .add_pipeline(ambient)
         .reads(&albedo)
         .reads(&normal)
         .reads(&position)
@@ -1355,21 +1348,18 @@ pub fn create_builtin_graphics_pipelines(
         .writes(&mut hdr_color)
         .build();
     let graph = graph
-        .add_pipeline("skybox")
-        .pipeline(skybox)
+        .add_pipeline(skybox)
         .reads(&hdr_color)
         .writes(&mut final_color)
         .reads_depth(&depth)
         .build();
 
     let graph = graph
-        .add_pipeline("invert")
-        .pipeline(invert_comp)
+        .add_pipeline(invert_comp)
         .read_writes(&mut albedo)
         .build();
     let graph = graph
-        .add_pipeline("tonemap")
-        .pipeline(tonemap)
+        .add_pipeline(tonemap)
         .reads(&hdr_color)
         .writes(&mut final_color)
         .build();

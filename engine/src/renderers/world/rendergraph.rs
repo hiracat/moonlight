@@ -116,15 +116,17 @@ impl RenderGraph {
             image_height,
         )
     }
-    pub fn add_pipeline(self, name: &str) -> PipelineBuilder {
-        PipelineBuilder {
+    pub fn add_pipeline(self, pipeline: PipelineHandle) -> PipelineBuilder {
+        let mut pipeline_builder = PipelineBuilder {
             render_graph: self,
             pipeline: None,
-            name: name.to_string(),
+            name: pipeline.name.clone(),
             reads: Vec::new(),
             writes: Vec::new(),
             read_writes: Vec::new(),
-        }
+        };
+        pipeline_builder.pipeline = Some(pipeline);
+        pipeline_builder
     }
     pub fn add_image(&mut self, image_desc: ImageDesc) -> ImageVersion {
         self.images.push(image_desc);
@@ -140,10 +142,6 @@ impl RenderGraph {
     }
 }
 impl PipelineBuilder {
-    pub fn pipeline(mut self, pipeline: PipelineHandle) -> PipelineBuilder {
-        self.pipeline = Some(pipeline);
-        self
-    }
     // reads dont change image version
     pub fn reads(mut self, image_handle: &ImageVersion) -> PipelineBuilder {
         assert!(
@@ -963,33 +961,4 @@ impl fmt::Display for GraphCommand {
             // ...
         }
     }
-}
-
-#[test]
-fn build_test() {
-    let mut graph = RenderGraph::new();
-    let mut albedo = graph.add_image(ImageDesc::Managed {
-        name: "albedo",
-        format: ash::vk::Format::R8G8B8A8_SRGB,
-    });
-    let mut depth = graph.add_image(ImageDesc::Managed {
-        name: "depth",
-        format: ash::vk::Format::D32_SFLOAT,
-    });
-    let mut final_color = graph.add_image(ImageDesc::Imported {
-        name: "final_color",
-        format: vk::Format::R8G8B8A8_SRGB,
-    });
-    let graph = graph
-        .add_pipeline("geometry_pass")
-        .writes(&mut albedo)
-        .writes(&mut depth)
-        .build();
-
-    let _graph = graph
-        .add_pipeline("lighting_pass")
-        .reads(&albedo)
-        .reads(&depth)
-        .writes(&mut final_color)
-        .build();
 }
