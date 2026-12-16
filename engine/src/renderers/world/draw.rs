@@ -1,13 +1,10 @@
 #![allow(clippy::cast_possible_truncation)]
 
-use super::pipelines::create_builtin_graphics_pipelines;
+use super::pipelines::create_builtin_graphics_pipelines2;
 use crate::ecs::World;
-use crate::renderers::world::descriptors::BindingHandle;
-use crate::renderers::world::pipelines::{PipelineHandle, PipelineManager};
-use crate::renderers::world::rendergraph::{
-    CompiledRenderGraph, GraphCommand, ImageId, ImportedImageBinding, RenderGraph,
-};
+use crate::renderers::world::pipelines2::{GraphCommand, ImageHandle, Pipeline};
 use crate::renderers::world::swapchain::SwapchainResources;
+use crate::renderers::world::{descriptors2, pipelines2};
 use crate::resources::{Mesh, ResourceManager};
 use crate::vulkan::{SharedAllocator, VulkanContext};
 use ash::vk::{self};
@@ -19,22 +16,12 @@ use tracing::instrument;
 
 pub const FRAMES_IN_FLIGHT: usize = 2;
 
-//HACK: this is bad, but i just wanna get it to work, ill fix it later
-pub struct Ids {
-    pub albedo: ImageId,
-    pub position: ImageId,
-    pub normal: ImageId,
-    pub final_color: ImageId,
-}
-
 pub struct WorldRenderer {
-    swapchain_image_id: ImageId,
+    swapchain_image_id: ImageHandle,
 
     // indexed by PipelineHandle
-    pub pipeline_manager: PipelineManager,
-    pub rendergraph_config: RenderGraph,
-    // one per swapchain image
-    pub graph: Vec<CompiledRenderGraph>,
+    pub pipeline_manager: pipelines2::PipelineManager,
+    pub graph: pipelines2::CompiledRenderGraph,
 
     device: Arc<ash::Device>,
 }
@@ -48,7 +35,7 @@ pub enum PipelineJob {
 #[derive(Debug)]
 pub struct DrawJob {
     pub mesh: DrawStyle,
-    pub descriptor_sets: Vec<BindingHandle>,
+    pub descriptor_sets: Vec<descriptors2::BindingHandle>,
 }
 
 #[derive(Debug)]
@@ -62,7 +49,7 @@ pub struct ComputeDispatch {
     pub x: u32,
     pub y: u32,
     pub z: u32,
-    pub bindings: Vec<BindingHandle>,
+    pub bindings: Vec<descriptors2::BindingHandle>,
 }
 
 impl WorldRenderer {
@@ -78,7 +65,7 @@ impl WorldRenderer {
         swapchain_image_index: usize,
         frame_in_flight: usize,
     ) {
-        self.pipeline_manager.descriptor_managers[frame_in_flight].begin_frame();
+        self.pipeline_manager.begin_frame(frame_in_flight);
         let jobs =
             self.setup_gpu_build_draw_jobs(resource_manager, world, frame_in_flight, window_size);
         let scissor = vk::Rect2D {
@@ -94,8 +81,8 @@ impl WorldRenderer {
             min_depth: 0.0,
         };
 
-        let graph = &self.graph[swapchain_image_index];
-        for cmd in &graph.commands {
+        let graph = &self.graph;
+        for cmd in graph.commands(frame_in_flight, swapchain_image_index) {
             match cmd {
                 GraphCommand::ClearImage {
                     image,
@@ -105,10 +92,10 @@ impl WorldRenderer {
                     unsafe {
                         self.device.cmd_clear_color_image(
                             command_buffer,
-                            graph.get_image_from_id(image),
-                            *image_layout,
+                            image,
+                            image_layout,
                             &vk::ClearColorValue::default(),
-                            &[*range],
+                            &[range],
                         )
                     };
                 }
@@ -116,9 +103,6 @@ impl WorldRenderer {
                     color_attachments,
                     depth,
                 } => unsafe {
-                    let color_attachments_vk: Vec<_> =
-                        color_attachments.iter().map(|x| x.to_vulkan()).collect();
-
                     device.cmd_begin_rendering(
                         command_buffer,
                         &vk::RenderingInfo {
@@ -127,12 +111,9 @@ impl WorldRenderer {
                                 extent: window_size,
                             },
                             layer_count: 1,
-                            color_attachment_count: color_attachments_vk.len() as u32,
-                            p_color_attachments: color_attachments_vk.as_ptr(),
-                            p_depth_attachment: &depth
-                                .as_ref()
-                                .map(|x| x.to_vulkan())
-                                .unwrap_or(vk::RenderingAttachmentInfo::default()),
+                            color_attachment_count: color_attachments.len() as u32,
+                            p_color_attachments: color_attachments.as_ptr(),
+                            p_depth_attachment: &depth,
                             ..Default::default()
                         },
                     );
@@ -141,7 +122,7 @@ impl WorldRenderer {
                     device.cmd_end_rendering(command_buffer);
                 },
                 GraphCommand::ImageBarrier {
-                    image_id,
+                    image,
                     src_layout,
                     dst_layout,
                     src_stage,
@@ -151,15 +132,15 @@ impl WorldRenderer {
                     aspect_mask,
                 } => {
                     let image_barriers = [vk::ImageMemoryBarrier2 {
-                        image: graph.get_image_from_id(image_id),
-                        old_layout: *src_layout,
-                        new_layout: *dst_layout,
-                        src_stage_mask: *src_stage,
-                        src_access_mask: *src_access,
-                        dst_stage_mask: *dst_stage,
-                        dst_access_mask: *dst_access,
+                        image,
+                        old_layout: src_layout,
+                        new_layout: dst_layout,
+                        src_stage_mask: src_stage,
+                        src_access_mask: src_access,
+                        dst_stage_mask: dst_stage,
+                        dst_access_mask: dst_access,
                         subresource_range: vk::ImageSubresourceRange {
-                            aspect_mask: *aspect_mask,
+                            aspect_mask,
                             level_count: 1,
                             layer_count: 1,
                             base_mip_level: 0,
@@ -180,31 +161,30 @@ impl WorldRenderer {
                     }
                 }
                 GraphCommand::BindPipeline(pipeline_bind_point, pipeline_handle) => {
-                    let pipeline = self.pipeline_manager.get(pipeline_handle).pipeline;
+                    let pipeline = self.pipeline_manager.get_pipeline(pipeline_handle);
                     unsafe {
-                        device.cmd_bind_pipeline(command_buffer, *pipeline_bind_point, pipeline);
+                        device.cmd_bind_pipeline(command_buffer, pipeline_bind_point, pipeline);
                         device.cmd_set_viewport(command_buffer, 0, &[viewport]);
                         device.cmd_set_scissor(command_buffer, 0, &[scissor]);
                     }
-                    let job_list = &jobs[pipeline_handle];
+                    let job_list = &jobs[&pipeline_handle];
                     match job_list {
                         PipelineJob::Graphics(draw_jobs) => {
                             for job in draw_jobs {
                                 let (pipeline_layout, set_layout) =
-                                    &self.pipeline_manager.descriptor_managers[frame_in_flight]
-                                        .bind(
-                                            resource_manager,
-                                            graph,
-                                            pipeline_handle.clone(),
-                                            &job.descriptor_sets,
-                                        );
+                                    &self.pipeline_manager.bind_resources(
+                                        frame_in_flight,
+                                        resource_manager,
+                                        pipeline_handle.clone(),
+                                        &job.descriptor_sets,
+                                    );
                                 unsafe {
                                     device.cmd_bind_descriptor_sets(
                                         command_buffer,
                                         vk::PipelineBindPoint::GRAPHICS,
                                         *pipeline_layout,
                                         0,
-                                        set_layout.as_ref(),
+                                        &set_layout,
                                         &[],
                                     );
                                 }
@@ -243,9 +223,9 @@ impl WorldRenderer {
                         }
                         PipelineJob::Compute(compute_dispatch) => {
                             let (pipeline_layout, descriptor_sets) =
-                                &self.pipeline_manager.descriptor_managers[frame_in_flight].bind(
+                                &self.pipeline_manager.bind_resources(
+                                    frame_in_flight,
                                     resource_manager,
-                                    graph,
                                     pipeline_handle.clone(),
                                     &compute_dispatch.bindings,
                                 );
@@ -285,95 +265,33 @@ impl WorldRenderer {
         world: &mut World,
         frame_in_flight: usize,
         extent: vk::Extent2D,
-    ) -> HashMap<PipelineHandle, PipelineJob> {
-        let mut jobs: HashMap<PipelineHandle, PipelineJob> = HashMap::new();
-
-        // weird bs to satisfy the borrow checker, i should probably clean this up in some better
-        // way but im not sure how right now
-        let pm = &mut self.pipeline_manager;
-        let descriptor_manager = &mut pm.descriptor_managers[frame_in_flight];
-        for (handle, pipeline) in PipelineManager::iter_pipelines(&pm.pipelines) {
-            let job_set = (pipeline.write_data_and_build_draw_jobs)(
-                world,
-                resource_manager,
-                descriptor_manager,
-                handle.clone(),
-                extent,
-            );
-            jobs.insert(handle.clone(), job_set);
-        }
-        jobs
+    ) -> HashMap<Pipeline, PipelineJob> {
+        self.pipeline_manager
+            .update_all_pipelines(world, resource_manager, frame_in_flight, extent)
     }
 
     #[allow(clippy::too_many_lines)]
     pub fn init(context: &VulkanContext, swapchain_resources: &SwapchainResources) -> Self {
-        let (graph, pipelines, final_color) = create_builtin_graphics_pipelines(
-            context.device.clone(),
-            context.allocator(),
+        let (pipelines, final_color) = create_builtin_graphics_pipelines2(
+            &context.device.clone(),
+            &context.allocator(),
             swapchain_resources.swapchain_image_format.format,
         );
 
-        let mut graphs = Vec::new();
-        for i in 0..swapchain_resources.swapchain_images.len() {
-            let mut imported_images = HashMap::new();
-            imported_images.insert(
-                final_color,
-                ImportedImageBinding {
-                    pre_initialized: false,
-                    image: swapchain_resources.swapchain_images[i],
-                    view: swapchain_resources.swapchain_image_views[i],
-                    current_layout: vk::ImageLayout::UNDEFINED,
-                    last_access: vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
-                    last_stage: vk::PipelineStageFlags2::TOP_OF_PIPE,
-                },
-            );
-            graphs.push(graph.compile(
-                context.device.clone(),
-                context.allocator(),
-                &imported_images,
-                swapchain_resources.image_size.width,
-                swapchain_resources.image_size.height,
-            ));
-        }
-
         WorldRenderer {
             swapchain_image_id: final_color,
-            graph: graphs,
-            rendergraph_config: graph,
+            graph: pipelines.compile(),
             device: context.device.clone(),
             pipeline_manager: pipelines,
         }
     }
 
+    // TODO: a noop right now, it probably needs to do something im not sure what quite yet
     pub fn update_swapchain_resources(
         &mut self,
         context: &VulkanContext,
         swapchain_resources: &SwapchainResources,
     ) {
-        let mut graphs = Vec::new();
-        for i in 0..swapchain_resources.swapchain_images.len() {
-            let mut imported_images = HashMap::new();
-            imported_images.insert(
-                self.swapchain_image_id,
-                ImportedImageBinding {
-                    pre_initialized: false,
-                    image: swapchain_resources.swapchain_images[i],
-                    view: swapchain_resources.swapchain_image_views[i],
-                    current_layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-                    last_access: vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
-                    last_stage: vk::PipelineStageFlags2::TOP_OF_PIPE,
-                },
-            );
-            graphs.push(self.rendergraph_config.compile(
-                context.device.clone(),
-                context.allocator(),
-                &imported_images,
-                swapchain_resources.image_size.width,
-                swapchain_resources.image_size.height,
-            ));
-        }
-
-        self.graph = graphs;
     }
 }
 
