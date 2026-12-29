@@ -23,7 +23,7 @@ use crate::renderers::world::descriptors::DescriptorManager;
 use crate::renderers::world::draw::{
     ComputeDispatch, DrawStyle, FRAMES_IN_FLIGHT, PipelineJob, alloc_buffers,
 };
-use crate::renderers::world::pipelines2::ImageHandle;
+use crate::renderers::world::pipelines2::{ImageHandle, ImageSize, IndexBy};
 use crate::renderers::world::{descriptors2, pipelines2};
 use crate::resources::{
     Animated, AnimatedVertex, ResourceManager, Skybox, SsboBinding, SsboHandle, Vertex,
@@ -222,8 +222,12 @@ pub fn create_builtin_graphics_pipelines2(
     allocator: &SharedAllocator,
     swapchain_image_format: vk::Format,
 ) -> (pipelines2::PipelineManager, ImageHandle) {
-    let mut pipeline_manager = pipelines2::PipelineManager::new(&device, &allocator);
-    let final_color = pipeline_manager.import_image("final image", swapchain_image_format);
+    let mut pipeline_manager = pipelines2::PipelineManager::new(device, allocator);
+    let final_color = pipeline_manager.import_image(
+        "final image",
+        swapchain_image_format,
+        IndexBy::SwapchainImageIndex,
+    );
 
     let mut static_geometry = pipeline_manager
         .graphics_pipeline(
@@ -263,7 +267,7 @@ pub fn create_builtin_graphics_pipelines2(
                         }
 
                         let model_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             0,
                             0,
                             descriptors2::BindingData::Uniform {
@@ -271,7 +275,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         );
                         let image_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             2,
                             0,
                             descriptors2::BindingData::Texture {
@@ -300,7 +304,7 @@ pub fn create_builtin_graphics_pipelines2(
     let position = static_geometry.write_new("position", vk::Format::R32G32B32A32_SFLOAT);
     let depth = static_geometry.depth_new(
         "depth",
-        vk::Format::R32G32B32A32_SFLOAT,
+        vk::Format::D32_SFLOAT,
         DepthStencilState::reversed_z(true),
     );
 
@@ -320,7 +324,7 @@ pub fn create_builtin_graphics_pipelines2(
                     let camera = world.get_resource::<Camera>().unwrap();
 
                     let camera_handle = descriptor_manager.request_bind(
-                        handle.clone(),
+                        handle,
                         1,
                         0,
                         descriptors2::BindingData::Uniform {
@@ -343,7 +347,7 @@ pub fn create_builtin_graphics_pipelines2(
                         }
 
                         let model_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             0,
                             0,
                             descriptors2::BindingData::Uniform {
@@ -351,7 +355,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         );
                         let image_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             2,
                             0,
                             descriptors2::BindingData::Texture {
@@ -359,7 +363,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         );
                         let transform_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             3,
                             0,
                             descriptors2::BindingData::Ssbo {
@@ -369,7 +373,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         );
                         let normal_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             3,
                             1,
                             descriptors2::BindingData::Ssbo {
@@ -397,7 +401,7 @@ pub fn create_builtin_graphics_pipelines2(
     let _ = animated_geometry.write(albedo);
     let _ = animated_geometry.write(normal);
     let _ = animated_geometry.write(position);
-    let _ = animated_geometry.depth(depth);
+    let _ = animated_geometry.depth(depth, DepthStencilState::reversed_z(true));
 
     let mut clipped_geometry = pipeline_manager
         .graphics_pipeline(
@@ -415,7 +419,7 @@ pub fn create_builtin_graphics_pipelines2(
                     let camera = world.get_resource::<Camera>().unwrap();
 
                     let camera_handle = descriptor_manager.request_bind(
-                        handle.clone(),
+                        handle,
                         1,
                         0,
                         descriptors2::BindingData::Uniform {
@@ -437,7 +441,7 @@ pub fn create_builtin_graphics_pipelines2(
                         }
 
                         let model_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             0,
                             0,
                             descriptors2::BindingData::Uniform {
@@ -445,7 +449,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         );
                         let image_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             2,
                             0,
                             descriptors2::BindingData::Texture {
@@ -453,7 +457,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         );
                         let material_handle = descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             2,
                             1,
                             descriptors2::BindingData::Uniform {
@@ -476,11 +480,12 @@ pub fn create_builtin_graphics_pipelines2(
                 },
             ),
         )
-        .vertex_input::<Vertex>();
+        .vertex_input::<Vertex>()
+        .cull_mode(vk::CullModeFlags::NONE);
     let _ = clipped_geometry.write(albedo);
     let _ = clipped_geometry.write(normal);
     let _ = clipped_geometry.write(position);
-    let _ = clipped_geometry.depth(depth);
+    let _ = clipped_geometry.depth(depth, DepthStencilState::reversed_z(true));
 
     let mut terrain = pipeline_manager.graphics_pipeline(
         "terrain",
@@ -497,7 +502,7 @@ pub fn create_builtin_graphics_pipelines2(
                 let heightmap = world.get_resource::<TerrainMap>().unwrap();
 
                 let height_map_handle = descriptor_manager.request_bind(
-                    handle.clone(),
+                    handle,
                     0,
                     0,
                     descriptors2::BindingData::Uniform {
@@ -505,7 +510,7 @@ pub fn create_builtin_graphics_pipelines2(
                     },
                 );
                 let camera_handle = descriptor_manager.request_bind(
-                    handle.clone(),
+                    handle,
                     1,
                     0,
                     descriptors2::BindingData::Uniform {
@@ -535,90 +540,15 @@ pub fn create_builtin_graphics_pipelines2(
     let albedo = terrain.write(albedo);
     let normal = terrain.write(normal);
     let position = terrain.write(position);
-    let depth = terrain.depth(depth);
-
-    let mut invert_comp = pipeline_manager.compute_pipeline(
-        "invert_color",
-        Path::new("shaders/invert_color.spv"),
-        "compMain",
-        Box::new(
-            move |_world: &mut World,
-                  _resource_manager: &mut ResourceManager,
-                  descriptor_manager: &mut descriptors2::DescriptorManager,
-                  handle: pipelines2::Pipeline,
-                  extent| {
-                let bindings = vec![descriptor_manager.request_bind(
-                    handle,
-                    0,
-                    0,
-                    descriptors2::BindingData::StorageImage { id: albedo },
-                )];
-                let x = extent.width.div_ceil(8);
-                let y = extent.height.div_ceil(8);
-                let dispatch = ComputeDispatch {
-                    x,
-                    y,
-                    z: 1,
-                    bindings,
-                };
-
-                PipelineJob::Compute(dispatch)
-            },
-        ),
-    );
-    invert_comp.storage_image(albedo);
-    invert_comp.reads(albedo);
-
-    let mut skybox = pipeline_manager.graphics_pipeline(
-        "skybox",
-        Path::new("shaders/skybox.spv"),
-        "vertMain",
-        "fragMain",
-        Box::new(
-            |world: &mut World,
-             _resource_manager: &mut ResourceManager,
-             descriptor_manager: &mut descriptors2::DescriptorManager,
-             handle: pipelines2::Pipeline,
-             _extent| {
-                let cubemap = *world.get_resource::<Skybox>().unwrap();
-                let camera = world.get_resource::<Camera>().unwrap();
-
-                let camera_handle = descriptor_manager.request_bind(
-                    handle.clone(),
-                    0,
-                    0,
-                    descriptors2::BindingData::Uniform {
-                        data: bytes_of(&CameraInverseUBO::from(camera)).to_vec(),
-                    },
-                );
-                let cubemap_handle = descriptor_manager.request_bind(
-                    handle,
-                    1,
-                    0,
-                    descriptors2::BindingData::Texture {
-                        texture: cubemap.material.albedo,
-                    },
-                );
-
-                let jobs = vec![DrawJob {
-                    mesh: DrawStyle::VertexCount(3),
-                    descriptor_sets: vec![camera_handle, cubemap_handle],
-                }];
-                PipelineJob::Graphics(jobs)
-            },
-        ),
-    );
-    skybox.reads(albedo);
-    skybox.write(final_color);
-    skybox.reads(depth);
+    let depth = terrain.depth(depth, DepthStencilState::reversed_z(true));
 
     let mut radiance_config = RadianceConfig {
         grid_origin: Vec3::new(0.0, 46.0, 0.0),
-        top_level_probes_x: 8,
-        top_level_probes_y: 6,
-        top_level_probes_z: 8,
+        top_level_probes_x: 16,
+        top_level_probes_y: 12,
+        top_level_probes_z: 16,
         smallest_object_size: 0.1,
-        cascade_count: 5,
+        cascade_count: 4,
         sqrt_ray_count: 4,
     };
     let probe_spacing_finest = radiance_config.smallest_object_size; // 2^0 = 1.0
@@ -672,14 +602,17 @@ pub fn create_builtin_graphics_pipelines2(
         };
         let xy_rows = xy.div_ceil(xy_cols);
 
-        let cascade_image = pipeline_manager.forward_declare_image(
-            "cascade image",
-            vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D {
+        #[allow(deprecated)]
+        let cascade_image = pipeline_manager
+            .forward_declare_image("cascade image", vk::Format::R16G16B16A16_SFLOAT);
+
+        pipeline_manager.image_size(
+            cascade_image,
+            ImageSize::Fixed(vk::Extent3D {
                 width: z_cols * xy_cols * sqrt_ray_count,
                 height: z_rows * xy_rows * sqrt_ray_count,
                 depth: 1,
-            },
+            }),
         );
 
         cascade_images.push(cascade_image);
@@ -687,7 +620,7 @@ pub fn create_builtin_graphics_pipelines2(
 
     let mut radiance_info = RadianceInfoUBO::default();
 
-    let mut final_image_id: ImageHandle = cascade_images[0];
+    let mut latest: Vec<ImageHandle> = cascade_images.clone();
 
     // === PASS 2: Wire up pipelines ===
     // from fine to coarse because that is the order that they run and the image dependancies must
@@ -751,18 +684,6 @@ pub fn create_builtin_graphics_pipelines2(
         };
 
         // Each cascade reads from the next coarser level (level + 1), except the top
-        let (lower, upper) = cascade_images.split_at(cascade_level as usize + 1);
-        let lower = lower.to_owned();
-        let upper = upper.to_owned();
-        let cascade_image = lower[cascade_level as usize];
-        let above_image = upper.first().copied(); // None if top cascade, Some(next) otherwise
-
-        let cascade_id = cascade_image;
-
-        let above_id = above_image;
-
-        let device_clone = device.clone();
-        let allocator_clone = allocator.clone();
 
         radiance_info = RadianceInfoUBO {
             start_position: radiance_config.grid_origin.into_homogeneous_point(),
@@ -775,7 +696,15 @@ pub fn create_builtin_graphics_pipelines2(
             sqrt_ray_count,
             probe_spacing,
         };
+        let cascade_image = cascade_images[cascade_level as usize];
+        let above_image = if is_top_cascade {
+            None
+        } else {
+            Some(latest[cascade_level as usize + 1]) // version written by the previous iteration
+        };
 
+        let allocator_clone = allocator.clone();
+        let device_clone = device.clone();
         let mut radiance_comp = pipeline_manager.compute_pipeline(
             &format!("cascade {}", cascade_level),
             path::Path::new("shaders/compute_cascade.spv"),
@@ -830,7 +759,7 @@ pub fn create_builtin_graphics_pipelines2(
                             allocator_clone.clone(),
                             1,
                             pos_size,
-                            &device_clone,
+                            &device_clone.clone(),
                             vk::SharingMode::EXCLUSIVE,
                             vk::BufferUsageFlags::STORAGE_BUFFER,
                             gpu_allocator::MemoryLocation::CpuToGpu,
@@ -842,7 +771,7 @@ pub fn create_builtin_graphics_pipelines2(
                             allocator_clone.clone(),
                             1,
                             idx_size,
-                            &device_clone,
+                            &device_clone.clone(),
                             vk::SharingMode::EXCLUSIVE,
                             vk::BufferUsageFlags::STORAGE_BUFFER,
                             gpu_allocator::MemoryLocation::CpuToGpu,
@@ -885,7 +814,7 @@ pub fn create_builtin_graphics_pipelines2(
                     meshes_array[..buffers.mesh_infos.len()].copy_from_slice(&buffers.mesh_infos);
 
                     // Use a sentinel id (or handle None) for the top cascade which has no above
-                    let resolved_above_id = above_id.unwrap_or(cascade_id); // top reads itself, shader should ignore
+                    let resolved_above_id = above_image.unwrap_or(cascade_image); // top reads itself, shader should ignore
                     let config_ubo = RadianceConfigUBO {
                         _pad: 0,
                         start_position: radiance_config.grid_origin.into_homogeneous_point(),
@@ -939,13 +868,13 @@ pub fn create_builtin_graphics_pipelines2(
 
                     let mut bindings = vec![
                         descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             0,
                             0,
                             descriptors2::BindingData::Texture { texture: map.map },
                         ),
                         descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             0,
                             1,
                             descriptors2::BindingData::Uniform {
@@ -953,13 +882,13 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         ),
                         descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             1,
                             0,
-                            descriptors2::BindingData::StorageImage { id: cascade_id },
+                            descriptors2::BindingData::StorageImage { id: cascade_image },
                         ),
                         descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             1,
                             1,
                             descriptors2::BindingData::StorageImage {
@@ -967,7 +896,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         ),
                         descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             2,
                             0,
                             descriptors2::BindingData::Uniform {
@@ -975,7 +904,7 @@ pub fn create_builtin_graphics_pipelines2(
                             },
                         ),
                         descriptor_manager.request_bind(
-                            handle.clone(),
+                            handle,
                             3,
                             0,
                             descriptors2::BindingData::Uniform {
@@ -985,7 +914,7 @@ pub fn create_builtin_graphics_pipelines2(
                     ];
 
                     bindings.push(descriptor_manager.request_bind(
-                        handle.clone(),
+                        handle,
                         2,
                         1,
                         descriptors2::BindingData::Ssbo {
@@ -1016,130 +945,176 @@ pub fn create_builtin_graphics_pipelines2(
                 },
             ),
         );
-
-        if is_top_cascade {
-            radiance_comp.storage_image(cascade_image)
+        if let Some(above) = above_image {
+            radiance_comp.reads(above);
         } else {
-            radiance_comp.storage_image(cascade_image);
-            radiance_comp.reads(above_image.unwrap());
-        };
-        if cascade_level == 0 {
-            final_image_id = cascade_image;
+            radiance_comp.reads(cascade_image);
         }
+
+        let written = radiance_comp.storage_image(cascade_image);
+        latest[cascade_level as usize] = written;
     }
-    let mut ambient = pipeline_manager.graphics_pipeline(
-        "ambient",
-        path::Path::new("shaders/ambient.spv"),
+    dbg!(&latest);
+    let final_image_id = latest[0];
+    let mut skybox = pipeline_manager.graphics_pipeline(
+        "skybox",
+        Path::new("shaders/skybox.spv"),
         "vertMain",
         "fragMain",
         Box::new(
-            move |world: &mut World,
-                  _resource_manager: &mut ResourceManager,
-                  descriptor_manager: &mut descriptors2::DescriptorManager,
-                  handle: pipelines2::Pipeline,
-                  _extent| {
-                let directional = *world.get_resource::<DirectionalLight>().unwrap();
-                let camera = *world.get_resource::<Camera>().unwrap();
-                let mut light_positions = [Vec4::zero(); 32];
-                let mut light_colors = [Vec4::zero(); 32];
-                let mut count = 0;
-                for (idx, (_entityid, (light, transform))) in world
-                    .query::<(Req<PointLight>, Req<Transform>)>()
-                    .enumerate()
-                {
-                    light_positions[idx] = Vec4::new(
-                        transform.position.x,
-                        transform.position.y,
-                        transform.position.z,
-                        light.size,
-                    );
+            |world: &mut World,
+             _resource_manager: &mut ResourceManager,
+             descriptor_manager: &mut descriptors2::DescriptorManager,
+             handle: pipelines2::Pipeline,
+             _extent| {
+                let cubemap = *world.get_resource::<Skybox>().unwrap();
+                let camera = world.get_resource::<Camera>().unwrap();
 
-                    light_colors[idx] = Vec4::new(light.color.x, light.color.y, light.color.z, 0.0);
-
-                    count += 1;
-                }
-                let lighting_ubo = LightDataUBO {
-                    sky_light: DirectionalLightUBO::from(&directional),
-                    point_light_count: count,
-                    _pad0: 0,
-                    _pad1: 0,
-                    _pad2: 0,
-                    point_light_positions: light_positions,
-                    point_light_colors: light_colors,
-                };
-                let camera_ubo = CameraInverseUBO::from(&camera);
-                let gbuffer_albedo = descriptor_manager.request_bind(
-                    handle.clone(),
+                let camera_handle = descriptor_manager.request_bind(
+                    handle,
                     0,
-                    0,
-                    descriptors2::BindingData::RenderGraphImage { id: albedo },
-                );
-                let gbuffer_normal = descriptor_manager.request_bind(
-                    handle.clone(),
-                    0,
-                    1,
-                    descriptors2::BindingData::RenderGraphImage { id: normal },
-                );
-                let gbuffer_position = descriptor_manager.request_bind(
-                    handle.clone(),
-                    0,
-                    2,
-                    descriptors2::BindingData::RenderGraphImage { id: position },
-                );
-                let final_color = descriptor_manager.request_bind(
-                    handle.clone(),
-                    0,
-                    3,
-                    descriptors2::BindingData::RenderGraphImage { id: final_image_id },
-                );
-                let radiance_info = descriptor_manager.request_bind(
-                    handle.clone(),
-                    1,
                     0,
                     descriptors2::BindingData::Uniform {
-                        data: bytes_of(&radiance_info).to_vec(),
+                        data: bytes_of(&CameraInverseUBO::from(camera)).to_vec(),
                     },
                 );
-                let lighting_info = descriptor_manager.request_bind(
-                    handle.clone(),
+                let cubemap_handle = descriptor_manager.request_bind(
+                    handle,
                     1,
-                    1,
-                    descriptors2::BindingData::Uniform {
-                        data: bytes_of(&lighting_ubo).to_vec(),
-                    },
-                );
-                let camera_info = descriptor_manager.request_bind(
-                    handle.clone(),
-                    1,
-                    2,
-                    descriptors2::BindingData::Uniform {
-                        data: bytes_of(&camera_ubo).to_vec(),
+                    0,
+                    descriptors2::BindingData::Texture {
+                        texture: cubemap.material.albedo,
                     },
                 );
 
                 let jobs = vec![DrawJob {
                     mesh: DrawStyle::VertexCount(3),
-                    descriptor_sets: vec![
-                        gbuffer_albedo,
-                        gbuffer_normal,
-                        gbuffer_position,
-                        camera_info,
-                        lighting_info,
-                        radiance_info,
-                        final_color,
-                    ],
+                    descriptor_sets: vec![camera_handle, cubemap_handle],
                 }];
                 PipelineJob::Graphics(jobs)
             },
         ),
     );
+    skybox.reads(albedo);
+    skybox.reads(depth);
+    skybox.write(final_color);
+
+    let mut ambient = pipeline_manager
+        .graphics_pipeline(
+            "ambient",
+            path::Path::new("shaders/ambient.spv"),
+            "vertMain",
+            "fragMain",
+            Box::new(
+                move |world: &mut World,
+                      _resource_manager: &mut ResourceManager,
+                      descriptor_manager: &mut descriptors2::DescriptorManager,
+                      handle: pipelines2::Pipeline,
+                      _extent| {
+                    let directional = *world.get_resource::<DirectionalLight>().unwrap();
+                    let camera = *world.get_resource::<Camera>().unwrap();
+                    let mut light_positions = [Vec4::zero(); 32];
+                    let mut light_colors = [Vec4::zero(); 32];
+                    let mut count = 0;
+                    for (idx, (_entityid, (light, transform))) in world
+                        .query::<(Req<PointLight>, Req<Transform>)>()
+                        .enumerate()
+                    {
+                        light_positions[idx] = Vec4::new(
+                            transform.position.x,
+                            transform.position.y,
+                            transform.position.z,
+                            light.size,
+                        );
+
+                        light_colors[idx] =
+                            Vec4::new(light.color.x, light.color.y, light.color.z, 0.0);
+
+                        count += 1;
+                    }
+                    let lighting_ubo = LightDataUBO {
+                        sky_light: DirectionalLightUBO::from(&directional),
+                        point_light_count: count,
+                        _pad0: 0,
+                        _pad1: 0,
+                        _pad2: 0,
+                        point_light_positions: light_positions,
+                        point_light_colors: light_colors,
+                    };
+                    let camera_ubo = CameraInverseUBO::from(&camera);
+                    let gbuffer_albedo = descriptor_manager.request_bind(
+                        handle,
+                        0,
+                        0,
+                        descriptors2::BindingData::RenderGraphImage { id: albedo },
+                    );
+                    let gbuffer_normal = descriptor_manager.request_bind(
+                        handle,
+                        0,
+                        1,
+                        descriptors2::BindingData::RenderGraphImage { id: normal },
+                    );
+                    let gbuffer_position = descriptor_manager.request_bind(
+                        handle,
+                        0,
+                        2,
+                        descriptors2::BindingData::RenderGraphImage { id: position },
+                    );
+                    let final_color = descriptor_manager.request_bind(
+                        handle,
+                        0,
+                        3,
+                        descriptors2::BindingData::RenderGraphImage { id: final_image_id },
+                    );
+                    let radiance_info = descriptor_manager.request_bind(
+                        handle,
+                        1,
+                        0,
+                        descriptors2::BindingData::Uniform {
+                            data: bytes_of(&radiance_info).to_vec(),
+                        },
+                    );
+                    let lighting_info = descriptor_manager.request_bind(
+                        handle,
+                        1,
+                        1,
+                        descriptors2::BindingData::Uniform {
+                            data: bytes_of(&lighting_ubo).to_vec(),
+                        },
+                    );
+                    let camera_info = descriptor_manager.request_bind(
+                        handle,
+                        1,
+                        2,
+                        descriptors2::BindingData::Uniform {
+                            data: bytes_of(&camera_ubo).to_vec(),
+                        },
+                    );
+
+                    let jobs = vec![DrawJob {
+                        mesh: DrawStyle::VertexCount(3),
+                        descriptor_sets: vec![
+                            gbuffer_albedo,
+                            gbuffer_normal,
+                            gbuffer_position,
+                            camera_info,
+                            lighting_info,
+                            radiance_info,
+                            final_color,
+                        ],
+                    }];
+                    PipelineJob::Graphics(jobs)
+                },
+            ),
+        )
+        .blend_state(additive());
     ambient.reads(albedo);
     ambient.reads(normal);
     ambient.reads(position);
-    ambient.reads(cascade_images[0]);
+    ambient.reads(final_image_id);
     let hdr_color = ambient.write_new("hdr color", vk::Format::R32G32B32A32_SFLOAT);
 
-    let tonemap = pipeline_manager.graphics_pipeline(
+    let mut tonemap = pipeline_manager.graphics_pipeline(
         "tonemap",
         path::Path::new("shaders/tonemap.spv"),
         "vertMain",
@@ -1163,25 +1138,40 @@ pub fn create_builtin_graphics_pipelines2(
             },
         ),
     );
+    tonemap.reads(hdr_color);
+    let final_color = tonemap.write(final_color);
 
-    // let graph = graph
-    //     .add_pipeline("directional_light")
-    //     .pipeline(directional)
-    //     .reads(&albedo)
-    //     .reads(&normal)
-    //     .reads(&position)
-    //     .reads_depth(&depth)
-    //     .writes(&mut final_color)
-    //     .build();
-    // let graph = graph
-    //     .add_pipeline("point_light")
-    //     .pipeline(point)
-    //     .reads(&albedo)
-    //     .reads(&normal)
-    //     .reads(&position)
-    //     .reads_depth(&depth)
-    //     .writes(&mut final_color)
-    //     .build();
+    // let mut invert_comp = pipeline_manager.compute_pipeline(
+    //     "invert_color",
+    //     Path::new("shaders/invert_color.spv"),
+    //     "compMain",
+    //     Box::new(
+    //         move |_world: &mut World,
+    //               _resource_manager: &mut ResourceManager,
+    //               descriptor_manager: &mut descriptors2::DescriptorManager,
+    //               handle: pipelines2::Pipeline,
+    //               extent| {
+    //             let bindings = vec![descriptor_manager.request_bind(
+    //                 handle,
+    //                 0,
+    //                 0,
+    //                 descriptors2::BindingData::StorageImage { id: albedo },
+    //             )];
+    //             let x = extent.width.div_ceil(8);
+    //             let y = extent.height.div_ceil(8);
+    //             let dispatch = ComputeDispatch {
+    //                 x,
+    //                 y,
+    //                 z: 1,
+    //                 bindings,
+    //             };
+    //
+    //             PipelineJob::Compute(dispatch)
+    //         },
+    //     ),
+    // );
+    // let final_color_2 = invert_comp.storage_image(final_color);
+    // invert_comp.reads(final_color);
 
     (pipeline_manager, final_color)
 }
@@ -2369,13 +2359,13 @@ pub fn create_builtin_graphics_pipelines2(
 
 /*--------------PIPELINE CREATION HELPERS-------------
 -----------------------------------------------------*/
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct VertexInputState {
     pub vertex_binding_descriptions: Vec<vk::VertexInputBindingDescription>,
     pub vertex_attribute_descriptions: Vec<vk::VertexInputAttributeDescription>,
 }
 impl VertexInputState {
-    fn none() -> Self {
+    pub fn none() -> Self {
         Self {
             vertex_binding_descriptions: vec![],
             vertex_attribute_descriptions: vec![],
@@ -2460,7 +2450,7 @@ pub struct ColorBlendState {
     pub attachments: Vec<vk::PipelineColorBlendAttachmentState>,
     pub blend_constants: [f32; 4],
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct DepthStencilState {
     pub depth_test_enable: bool,
     pub depth_write_enable: bool,
@@ -2543,7 +2533,7 @@ pub struct GraphicsPipelineDesc {
     pub depth_attachment_format: Option<vk::Format>,
 }
 impl GraphicsPipelineDesc {
-    fn new() -> Self {
+    pub fn new() -> Self {
         GraphicsPipelineDesc {
             tesselation_state: None,
             viewport_state: None,

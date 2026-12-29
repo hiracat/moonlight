@@ -174,8 +174,10 @@ impl WorldRenderer {
                                 let (pipeline_layout, set_layout) =
                                     &self.pipeline_manager.bind_resources(
                                         frame_in_flight,
+                                        swapchain_image_index,
+                                        &self.graph,
                                         resource_manager,
-                                        pipeline_handle.clone(),
+                                        pipeline_handle,
                                         &job.descriptor_sets,
                                     );
                                 unsafe {
@@ -184,7 +186,7 @@ impl WorldRenderer {
                                         vk::PipelineBindPoint::GRAPHICS,
                                         *pipeline_layout,
                                         0,
-                                        &set_layout,
+                                        set_layout,
                                         &[],
                                     );
                                 }
@@ -225,8 +227,10 @@ impl WorldRenderer {
                             let (pipeline_layout, descriptor_sets) =
                                 &self.pipeline_manager.bind_resources(
                                     frame_in_flight,
+                                    swapchain_image_index,
+                                    &self.graph,
                                     resource_manager,
-                                    pipeline_handle.clone(),
+                                    pipeline_handle,
                                     &compute_dispatch.bindings,
                                 );
                             unsafe {
@@ -270,9 +274,8 @@ impl WorldRenderer {
             .update_all_pipelines(world, resource_manager, frame_in_flight, extent)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub fn init(context: &VulkanContext, swapchain_resources: &SwapchainResources) -> Self {
-        let (pipelines, final_color) = create_builtin_graphics_pipelines2(
+        let (mut pipelines, final_color) = create_builtin_graphics_pipelines2(
             &context.device.clone(),
             &context.allocator(),
             swapchain_resources.swapchain_image_format.format,
@@ -280,18 +283,26 @@ impl WorldRenderer {
 
         WorldRenderer {
             swapchain_image_id: final_color,
-            graph: pipelines.compile(),
+            graph: pipelines.compile(
+                final_color,
+                swapchain_resources.image_size,
+                swapchain_resources.swapchain_images.len(),
+            ),
             device: context.device.clone(),
             pipeline_manager: pipelines,
         }
     }
 
-    // TODO: a noop right now, it probably needs to do something im not sure what quite yet
     pub fn update_swapchain_resources(
         &mut self,
         context: &VulkanContext,
         swapchain_resources: &SwapchainResources,
     ) {
+        self.pipeline_manager.update_imported_image(
+            self.swapchain_image_id,
+            swapchain_resources.swapchain_images.clone(),
+            swapchain_resources.swapchain_image_views.clone(),
+        );
     }
 }
 

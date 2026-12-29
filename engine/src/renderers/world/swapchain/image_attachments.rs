@@ -1,43 +1,41 @@
 use std::sync::Arc;
 
 use ash::vk;
+use educe::Educe;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme};
 
-use crate::vulkan::SharedAllocator;
+use crate::vulkan::{SharedAllocator, set_name};
 
-pub struct GBufferResources {
-    pub color_images: Vec<Image>,
-    pub normal_images: Vec<Image>,
-    pub position_images: Vec<Image>,
-
-    pub depth_images: Vec<Image>,
-}
-
+#[derive(Educe)]
+#[educe(Debug)]
 pub struct Image {
     pub image: vk::Image,
     pub view: vk::ImageView,
-    // always exists, but required to satisfy the borrow checker
-    pub memory: Option<Allocation>,
+    #[educe(Debug(ignore))]
+    pub allocation: Option<ImageAllocation>,
+}
 
+pub struct ImageAllocation {
+    memory: Allocation,
     device: Arc<ash::Device>,
     allocator: SharedAllocator,
 }
 
 impl Drop for Image {
     fn drop(&mut self) {
-        unsafe {
-            self.device.destroy_image_view(self.view, None);
-            self.device.destroy_image(self.image, None);
+        let allocation = self.allocation.take();
+        if let Some(allocation) = allocation {
+            unsafe {
+                allocation.device.destroy_image_view(self.view, None);
+                allocation.device.destroy_image(self.image, None);
+            }
+            allocation
+                .allocator
+                .lock()
+                .unwrap()
+                .free(allocation.memory)
+                .unwrap();
         }
-        self.allocator
-            .lock()
-            .unwrap()
-            .free(
-                self.memory
-                    .take()
-                    .expect("memory should always be some til drop"),
-            )
-            .unwrap();
     }
 }
 
@@ -105,12 +103,16 @@ pub fn create_image(
         )
     }
     .unwrap();
+    set_name(image, name);
+    set_name(view, &format!("{}_view", name));
 
     Image {
         image,
         view,
-        memory: Some(allocation),
-        allocator: allocator.clone(),
-        device: device.clone(),
+        allocation: Some(ImageAllocation {
+            memory: allocation,
+            allocator: allocator.clone(),
+            device: device.clone(),
+        }),
     }
 }

@@ -46,7 +46,10 @@ fn init_tracing() {
 
     let (filter_layer, handle) = reload::Layer::new(filter);
 
-    let fmt_layer = fmt::layer();
+    let fmt_layer = fmt::layer()
+        .with_target(false)
+        .with_line_number(true)
+        .with_file(true);
 
     let subscriber = tracing_subscriber::registry()
         .with(fmt_layer)
@@ -91,7 +94,7 @@ pub struct TracingConfig {
 impl Default for TracingConfig {
     fn default() -> Self {
         Self {
-            level: "info".to_string(),
+            level: "trace".to_string(),
             player: None,
             physics: None,
             pipeline: None,

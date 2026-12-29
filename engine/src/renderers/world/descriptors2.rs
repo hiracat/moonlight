@@ -9,7 +9,9 @@ use educe::Educe;
 use rspirv_reflect as rr;
 
 use crate::{
-    renderers::world::pipelines2::{CompiledRenderGraph, ImageHandle, Pipeline},
+    renderers::world::pipelines2::{
+        CompiledRenderGraph, ImageHandle, ImageResource, Pipeline, get_view_from_id,
+    },
     resources::{LinearAllocator, ResourceManager, SsboHandle},
 };
 use crate::{resources::Texture, vulkan::SharedAllocator};
@@ -150,10 +152,13 @@ impl DescriptorManager {
     /// expensive to call then request_bind
     pub fn bind(
         &mut self,
+        image_resources: &HashMap<usize, ImageResource>,
         resource_manager: &mut ResourceManager,
         graph: &CompiledRenderGraph,
         pipeline: Pipeline,
         handles: &[BindingHandle],
+        swapchain_image_index: usize,
+        frame_in_flight: usize,
     ) -> (vk::PipelineLayout, Vec<vk::DescriptorSet>) {
         let pipeline_resources = &self.pipeline_resources[&pipeline];
 
@@ -257,7 +262,13 @@ impl DescriptorManager {
                     });
                 }
                 BindingData::RenderGraphImage { id } => {
-                    let view = graph.get_view_from_id(*id);
+                    let view = get_view_from_id(
+                        image_resources,
+                        *id,
+                        frame_in_flight,
+                        swapchain_image_index,
+                    )
+                    .unwrap();
                     image_infos.push(vk::DescriptorImageInfo {
                         sampler: graph.global_sampler(), // needs a sampler somehow
                         image_view: view,
@@ -265,7 +276,13 @@ impl DescriptorManager {
                     });
                 }
                 BindingData::StorageImage { id } => {
-                    let view = graph.get_view_from_id(*id);
+                    let view = get_view_from_id(
+                        image_resources,
+                        *id,
+                        frame_in_flight,
+                        swapchain_image_index,
+                    )
+                    .unwrap();
                     image_infos.push(vk::DescriptorImageInfo {
                         sampler: vk::Sampler::null(), // needs a sampler somehow
                         image_view: view,
@@ -375,16 +392,15 @@ impl DescriptorManager {
             resources.requested_bind_cmds.clear();
         }
     }
-    pub fn add_pipeline(
+    pub fn add_graphics_pipeline(
         &mut self,
         pipeline_handle: Pipeline,
-        vert: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
-        frag: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
+        data: BTreeMap<u32, BTreeMap<u32, rr::DescriptorInfo>>,
     ) -> vk::PipelineLayout {
         // set, binding, cannot remove the binding index even though it is unused because there are
         // multiple bindings with the same set
         let mut merged_bindings: BTreeMap<(u32, u32), MergedBinding> = BTreeMap::new();
-        for (set_index, set) in vert.iter().chain(frag.iter()) {
+        for (set_index, set) in data.iter().chain(data.iter()) {
             for (binding_index, binding) in set {
                 let entry = merged_bindings
                     .entry((*set_index, *binding_index))
@@ -395,22 +411,13 @@ impl DescriptorManager {
                         stages: vk::ShaderStageFlags::empty(),
                     });
 
-                // if vert has the binding
-                if vert
+                // PERF: make this not all graphics but whatever
+                if data
                     .get(set_index)
                     .and_then(|s| s.get(binding_index))
                     .is_some()
                 {
-                    entry.stages |= vk::ShaderStageFlags::VERTEX;
-                }
-
-                // if frag has the binding
-                if frag
-                    .get(set_index)
-                    .and_then(|s| s.get(binding_index))
-                    .is_some()
-                {
-                    entry.stages |= vk::ShaderStageFlags::FRAGMENT;
+                    entry.stages |= vk::ShaderStageFlags::ALL_GRAPHICS;
                 }
             }
         }
@@ -489,7 +496,7 @@ impl DescriptorManager {
         pipeline_layout
     }
 
-    pub fn add_compute(
+    pub fn add_compute_pipeline(
         &mut self,
         pipeline_handle: Pipeline,
         comp: BTreeMap<u32, BTreeMap<u32, rspirv_reflect::DescriptorInfo>>,
