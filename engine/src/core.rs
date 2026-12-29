@@ -97,7 +97,7 @@ impl Engine {
         }
 
         let render_finished = create_semaphores(&context.device, swapchain.swapchain_images.len());
-        let size = swapchain.image_size;
+        let size = swapchain.image_extent;
         let window_size = (size.width, size.height);
 
         Self {
@@ -151,8 +151,8 @@ impl Engine {
             Ok((index, true)) => {
                 self.swapchain_resized = true;
                 let camera = world.get_mut_resource::<Camera>().unwrap();
-                camera.aspect_ratio = self.swapchain.image_size.width as f32
-                    / self.swapchain.image_size.height as f32;
+                camera.aspect_ratio = self.swapchain.image_extent.width as f32
+                    / self.swapchain.image_extent.height as f32;
                 index as usize
             }
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
@@ -166,18 +166,18 @@ impl Engine {
                 self.world_renderer
                     .update_swapchain_resources(&self.vulkan_context, &self.swapchain);
                 let camera = world.get_mut_resource::<Camera>().unwrap();
-                camera.aspect_ratio = self.swapchain.image_size.width as f32
-                    / self.swapchain.image_size.height as f32;
+                camera.aspect_ratio = self.swapchain.image_extent.width as f32
+                    / self.swapchain.image_extent.height as f32;
                 return;
             }
             Err(e) => panic!("failed to acquire next image: {e}"),
         };
 
-        if self.swapchain.image_size.width == 0 || self.swapchain.image_size.height == 0 {
+        if self.swapchain.image_extent.width == 0 || self.swapchain.image_extent.height == 0 {
             return;
         }
 
-        let window_size_v = self.swapchain.image_size;
+        let window_size_v = self.swapchain.image_extent;
         let window_size_w = PhysicalSize {
             width: window_size_v.width,
             height: window_size_v.height,
@@ -405,8 +405,8 @@ impl Engine {
             self.world_renderer
                 .update_swapchain_resources(&self.vulkan_context, &self.swapchain);
             let camera = world.get_mut_resource::<Camera>().unwrap();
-            camera.aspect_ratio =
-                self.swapchain.image_size.width as f32 / self.swapchain.image_size.height as f32;
+            camera.aspect_ratio = self.swapchain.image_extent.width as f32
+                / self.swapchain.image_extent.height as f32;
         }
 
         self.ui_renderer
@@ -605,7 +605,7 @@ impl ApplicationHandler for App {
 
         self.engine = Some(Engine::init(event_loop));
 
-        let window_size = self.engine.as_ref().unwrap().swapchain.image_size;
+        let window_size = self.engine.as_ref().unwrap().swapchain.image_extent;
 
         // Keyboard + mouse input resources
         let keyboard = Keyboard::default();
@@ -683,8 +683,8 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(_) => {
                 let engine = self.engine.as_mut().unwrap();
                 engine.swapchain_resized = true;
-                engine.window_size.0 = engine.swapchain.image_size.width;
-                engine.window_size.1 = engine.swapchain.image_size.height;
+                engine.window_size.0 = engine.swapchain.image_extent.width;
+                engine.window_size.1 = engine.swapchain.image_extent.height;
             }
             WindowEvent::RedrawRequested => {
                 for sys in &self.game.on_update {
@@ -757,7 +757,7 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { .. } => {
                 window
                     .set_cursor_grab(winit::window::CursorGrabMode::Locked)
-                    .unwrap();
+                    .unwrap_or(());
                 window.set_cursor_visible(false);
                 self.world.get_mut_resource::<MouseState>().unwrap().locked = true;
             }

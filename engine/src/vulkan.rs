@@ -384,7 +384,10 @@ pub fn init_debug_utils(instance: &ash::Instance, device: &ash::Device) {
     let _ = DEBUG_UTILS.set(ash::ext::debug_utils::Device::new(instance, device));
 }
 pub fn set_name<T: Handle>(object: T, name: &str) {
-    let Some(du) = DEBUG_UTILS.get() else { return };
+    let Some(du) = DEBUG_UTILS.get() else {
+        warn!("failed to set name to {}", name);
+        return;
+    };
     let name = CString::new(name).unwrap();
     let info = vk::DebugUtilsObjectNameInfoEXT::default()
         .object_handle(object)

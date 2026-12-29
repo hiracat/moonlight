@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use tracing::debug;
 
-use crate::vulkan::VulkanContext;
+use crate::vulkan::{VulkanContext, set_name};
 use ash::vk;
 pub mod image_attachments;
 
@@ -13,7 +13,7 @@ pub struct SwapchainResources {
     pub swapchain_images: Vec<vk::Image>,
     pub swapchain_image_views: Vec<vk::ImageView>,
 
-    pub image_size: vk::Extent2D,
+    pub image_extent: vk::Extent2D,
 
     device: Arc<ash::Device>,
 }
@@ -79,7 +79,7 @@ impl SwapchainResources {
             SwapchainResources::choose_swapchain_format(&swapchain_image_formats).unwrap();
 
         let swapchain_create_info = vk::SwapchainCreateInfoKHR {
-            image_usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            image_usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST,
             surface: context.surface,
             min_image_count: image_count,
             image_sharing_mode: vk::SharingMode::EXCLUSIVE,
@@ -108,6 +108,9 @@ impl SwapchainResources {
                 .get_swapchain_images(swapchain)
                 .expect("Failed to get Swapchain Images.")
         };
+        for image in &swapchain_images {
+            set_name(*image, "swapchain image");
+        }
 
         let mut swapchain_image_views = Vec::new();
         for image in &swapchain_images {
@@ -129,7 +132,7 @@ impl SwapchainResources {
 
         Self {
             device: context.device.clone(),
-            image_size: window_size,
+            image_extent: window_size,
             swapchain_loader: swapchain_loader.clone(),
             swapchain,
             swapchain_image_format,

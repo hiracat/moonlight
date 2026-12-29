@@ -22,15 +22,6 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 use ultraviolet::{Rotor3, Slerp, Vec3};
 use winit::keyboard::KeyCode;
 
-type FilterHandle = tracing_subscriber::reload::Handle<
-    EnvFilter,
-    tracing_subscriber::layer::Layered<
-        tracing_subscriber::fmt::Layer<tracing_subscriber::Registry>,
-        tracing_subscriber::Registry,
-    >,
->;
-pub static FILTER_HANDLE: OnceLock<FilterHandle> = OnceLock::new();
-
 // ── Resources ────────────────────────────────────────────
 
 #[derive(Debug, LuaRef, Default, Clone)]
@@ -47,16 +38,14 @@ fn init_tracing() {
     let (filter_layer, handle) = reload::Layer::new(filter);
 
     let fmt_layer = fmt::layer()
-        .with_target(false)
+        .with_target(true)
         .with_line_number(true)
         .with_file(true);
 
     let subscriber = tracing_subscriber::registry()
-        .with(fmt_layer)
-        .with(filter_layer);
+        .with(filter_layer)
+        .with(fmt_layer);
     tracing::subscriber::set_global_default(subscriber).unwrap();
-
-    FILTER_HANDLE.set(handle).ok();
 }
 
 pub fn setup_game() -> App {
@@ -626,9 +615,9 @@ fn ui(world: &mut World, context: &egui::Context) {
             }
         }
 
-        if let Some(handle) = FILTER_HANDLE.get() {
-            let _ = handle.reload(EnvFilter::new(parts.join(",")));
-        }
+        // if let Some(handle) = FILTER_HANDLE.get() {
+        //     let _ = handle.reload(EnvFilter::new(parts.join(",")));
+        // }
     }
 }
 

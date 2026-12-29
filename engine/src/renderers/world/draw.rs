@@ -12,7 +12,7 @@ use gpu_allocator::vulkan::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::{io::Write, ptr};
-use tracing::instrument;
+use tracing::{Level, instrument, trace};
 
 pub const FRAMES_IN_FLIGHT: usize = 2;
 
@@ -149,7 +149,7 @@ impl WorldRenderer {
                         ..Default::default()
                     }];
                     let dependancy_info = vk::DependencyInfo {
-                        //PERF: need to change this to come from rendergraph, cause it will know if
+                        // PERF: need to change this to come from rendergraph, cause it will know if
                         //its by region or not
                         dependency_flags: vk::DependencyFlags::empty(),
                         p_image_memory_barriers: image_barriers.as_ptr(),
@@ -160,7 +160,7 @@ impl WorldRenderer {
                         device.cmd_pipeline_barrier2(command_buffer, &dependancy_info);
                     }
                 }
-                GraphCommand::BindPipeline(pipeline_bind_point, pipeline_handle) => {
+                GraphCommand::RunPipeline(pipeline_bind_point, pipeline_handle) => {
                     let pipeline = self.pipeline_manager.get_pipeline(pipeline_handle);
                     unsafe {
                         device.cmd_bind_pipeline(command_buffer, pipeline_bind_point, pipeline);
@@ -281,11 +281,17 @@ impl WorldRenderer {
             swapchain_resources.swapchain_image_format.format,
         );
 
+        pipelines.update_imported_image(
+            final_color,
+            swapchain_resources.swapchain_images.clone(),
+            swapchain_resources.swapchain_image_views.clone(),
+        );
+
         WorldRenderer {
             swapchain_image_id: final_color,
             graph: pipelines.compile(
                 final_color,
-                swapchain_resources.image_size,
+                swapchain_resources.image_extent,
                 swapchain_resources.swapchain_images.len(),
             ),
             device: context.device.clone(),
@@ -298,6 +304,10 @@ impl WorldRenderer {
         context: &VulkanContext,
         swapchain_resources: &SwapchainResources,
     ) {
+        self.pipeline_manager.update_sized_images(
+            swapchain_resources.image_extent,
+            swapchain_resources.swapchain_images.len(),
+        );
         self.pipeline_manager.update_imported_image(
             self.swapchain_image_id,
             swapchain_resources.swapchain_images.clone(),

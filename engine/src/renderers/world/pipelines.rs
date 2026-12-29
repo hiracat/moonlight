@@ -20,9 +20,7 @@ use ultraviolet::{Vec3, Vec4};
 use crate::core::TerrainMap;
 use crate::ecs::{Not, NotM, Opt, OptM, ReqM, World};
 use crate::renderers::world::descriptors::DescriptorManager;
-use crate::renderers::world::draw::{
-    ComputeDispatch, DrawStyle, FRAMES_IN_FLIGHT, PipelineJob, alloc_buffers,
-};
+use crate::renderers::world::draw::{ComputeDispatch, DrawStyle, PipelineJob, alloc_buffers};
 use crate::renderers::world::pipelines2::{ImageHandle, ImageSize, IndexBy};
 use crate::renderers::world::{descriptors2, pipelines2};
 use crate::resources::{
@@ -34,7 +32,7 @@ use crate::ubo::{
     CameraInverseUBO, CameraUBO, DirectionalLightUBO, LightDataUBO, MaterialUBO, MeshInfo,
     ModelUBO, RadianceConfigUBO, RadianceInfoUBO, TerrainUBO,
 };
-use crate::vulkan::{SharedAllocator, set_name};
+use crate::vulkan::SharedAllocator;
 use crate::{
     components::{Camera, DirectionalLight, PointLight, Transform},
     ecs::Req,
@@ -45,117 +43,6 @@ pub struct PipelineHandle {
     pub is_compute: bool,
     pub name: String,
     arr_index: usize,
-}
-
-#[derive(Educe)]
-#[educe(Debug)]
-pub struct PipelineManager {
-    pub pipelines: Vec<PipelineBundle>,
-    pub descriptor_managers: [DescriptorManager; FRAMES_IN_FLIGHT],
-    #[educe(Debug(ignore))]
-    pub device: Arc<ash::Device>,
-}
-impl PipelineManager {
-    fn new(device: Arc<ash::Device>, allocator: &SharedAllocator) -> Self {
-        let descriptor_managers: Vec<DescriptorManager> = (0..FRAMES_IN_FLIGHT)
-            .map(|_| DescriptorManager::new(device.clone(), allocator.clone()))
-            .collect();
-        Self {
-            descriptor_managers: descriptor_managers.try_into().unwrap(),
-            pipelines: Vec::new(),
-            device,
-        }
-    }
-    #[tracing::instrument(skip_all, fields(name = %name))]
-    fn graphics_pipeline(
-        &mut self,
-        name: &str,
-        path: &path::Path,
-        vertex_entry: &str,
-        fragment_entry: &str,
-        desc: &GraphicsPipelineDesc,
-        pipeline_fn: PipelineFn,
-    ) -> PipelineHandle {
-        let handle = PipelineHandle {
-            is_compute: false,
-            name: name.to_string(),
-            arr_index: self.pipelines.len(),
-        };
-        let result =
-            get_pipeline_data_slang(self.device.clone(), path, &[vertex_entry, fragment_entry]);
-        let layout = self.descriptor_managers[0].add_pipeline(
-            handle.clone(),
-            result.1.clone(),
-            result.1.clone(),
-        );
-
-        for dm in self.descriptor_managers.iter_mut().skip(1) {
-            dm.add_pipeline(handle.clone(), result.1.clone(), result.1.clone());
-        }
-        let pipeline = create_graphics_pipeline(&self.device, desc, &result.0, layout).unwrap();
-        set_name(pipeline, &handle.name);
-
-        let bundle = PipelineBundle {
-            name: handle.name.clone(),
-            is_compute: false,
-            pipeline,
-            write_data_and_build_draw_jobs: pipeline_fn,
-            device: self.device.clone(),
-        };
-        self.pipelines.push(bundle);
-        handle
-    }
-    #[tracing::instrument(skip_all, fields(name = %name))]
-    fn compute_pipeline(
-        &mut self,
-        name: &str,
-        path: &path::Path,
-        entry: &str,
-        pipeline_fn: PipelineFn,
-    ) -> PipelineHandle {
-        let handle = PipelineHandle {
-            is_compute: true,
-            name: name.to_string(),
-            arr_index: self.pipelines.len(),
-        };
-        let result = get_pipeline_data_slang(self.device.clone(), path, &[entry]);
-        let layout = self.descriptor_managers[0].add_compute(handle.clone(), result.1.clone());
-        for dm in self.descriptor_managers.iter_mut().skip(1) {
-            dm.add_compute(handle.clone(), result.1.clone());
-        }
-        let pipeline = create_compute_pipeline(&self.device, &result.0[0], layout).unwrap();
-        set_name(pipeline, &handle.name);
-
-        let bundle = PipelineBundle {
-            name: handle.name.clone(),
-            is_compute: true,
-            pipeline,
-            write_data_and_build_draw_jobs: pipeline_fn,
-            device: self.device.clone(),
-        };
-        self.pipelines.push(bundle);
-        handle
-    }
-    pub fn get(&self, pipeline_handle: &PipelineHandle) -> &PipelineBundle {
-        self.pipelines
-            .get(pipeline_handle.arr_index)
-            .expect("all pipeline handles should have valid pipeline indices")
-    }
-
-    pub fn iter_pipelines(
-        pipelines: &[PipelineBundle],
-    ) -> impl Iterator<Item = (PipelineHandle, &PipelineBundle)> {
-        pipelines.iter().enumerate().map(|(index, bundle)| {
-            (
-                PipelineHandle {
-                    is_compute: bundle.is_compute,
-                    arr_index: index,
-                    name: bundle.name.clone(),
-                },
-                bundle,
-            )
-        })
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -2598,6 +2485,12 @@ impl GraphicsPipelineDesc {
     pub fn blend_all(mut self, b: vk::PipelineColorBlendAttachmentState) -> Self {
         self.color_blend_state.attachments.fill(b);
         self
+    }
+}
+
+impl Default for GraphicsPipelineDesc {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

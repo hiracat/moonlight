@@ -1,8 +1,9 @@
+use core::panic;
 use std::{cell::RefCell, collections::HashMap, hash::Hash, path, rc::Rc, sync::Arc};
 
 use ash::vk::{self};
 use educe::Educe;
-use tracing::{debug, info};
+use tracing::{debug, info, trace};
 
 use crate::{
     ecs,
@@ -11,7 +12,7 @@ use crate::{
         draw::{FRAMES_IN_FLIGHT, PipelineJob},
         pipelines::{
             DepthStencilState, GraphicsPipelineDesc, PipelineFn2, VertexInputState,
-            create_compute_pipeline, create_graphics_pipeline, get_pipeline_data_slang,
+            create_compute_pipeline, create_graphics_pipeline, get_pipeline_data_slang, opaque,
         },
         swapchain::image_attachments::{Image, create_image},
     },
@@ -30,6 +31,9 @@ impl PipelineManager {
                 allocator.clone(),
             ))),
         }
+    }
+    pub fn get_pipeline_name(&self, pipeline: Pipeline) -> String {
+        self.inner.borrow().pipelines[pipeline.idx].name.clone()
     }
     pub fn image_size(&mut self, image: ImageHandle, size: ImageSize) {
         self.inner.borrow_mut().image_size(image, size);
@@ -224,18 +228,16 @@ impl PipelineManager {
         for pipeline in execution_order {
             let mut inner = self.inner.borrow_mut();
             let decl = inner.get_pipeline_decl(pipeline);
+            trace!(
+                "pipeline: {} uses writes: {:?}\n reads:{:?}",
+                decl.name, decl.image_writes, decl.image_reads
+            );
             let mut uses = Vec::new();
 
             for read in &decl.image_reads {
                 uses.push(*read);
             }
-            for write in &decl.image_reads {
-                tracing::trace!(
-                    "pipeline: {}, image: {}, gen1: {}, ",
-                    decl.name,
-                    write.uid,
-                    write.generation
-                );
+            for write in &decl.image_writes {
                 let write_invalid = uses.iter().any(|x| {
                     let same_image = x.uid == write.uid;
                     let same_generation = x.generation == write.generation;
@@ -247,6 +249,7 @@ impl PipelineManager {
                 );
                 uses.push(*write);
             }
+            trace!("    pipeline: calculated usage{:?}", uses);
             execs.push(PipelineExecution { pipeline, uses });
         }
 
@@ -355,8 +358,11 @@ impl PipelineManager {
         let allocator = &manager.allocator;
 
         for image in images {
+            if image.imported {
+                continue;
+            }
             let mut backing_images = Vec::new();
-            for _ in 0..image.index_by.to_count(swapchain_image_count) {
+            for i in 0..image.index_by.to_count(swapchain_image_count) {
                 let vk_image = create_image(
                     device,
                     allocator,
@@ -372,10 +378,20 @@ impl PipelineManager {
                         layer_count: 1,
                     },
                 );
+                set_name(vk_image.image, &format!("{}: {}", image.name, i));
+                //TODO: this needs to account for stencil
+                let aspect_flags = if is_depth_format(image.format) {
+                    vk::ImageAspectFlags::DEPTH
+                } else {
+                    vk::ImageAspectFlags::COLOR
+                };
                 let backing_image = BackingImage {
+                    last_stage: vk::PipelineStageFlags2::NONE,
+                    last_access: vk::AccessFlags2::NONE,
                     image: vk_image,
                     layout: vk::ImageLayout::UNDEFINED,
                     last_written_frame: usize::MAX,
+                    aspect_flags,
                 };
                 backing_images.push(backing_image);
             }
@@ -389,6 +405,49 @@ impl PipelineManager {
         }
         for pipeline in pipelines {
             manager.pipelines[pipeline.0.idx].pipeline = Some(pipeline.1);
+        }
+    }
+
+    pub fn update_sized_images(
+        &self,
+        swapchain_image_extent: vk::Extent2D,
+        swapchain_image_count: usize,
+    ) {
+        let manager = &mut *self.inner.borrow_mut();
+        let device = manager.device.clone();
+        let allocator = manager.allocator.clone();
+        for image in &manager.images {
+            for i in 0..image.index_by.to_count(swapchain_image_count) {
+                match image.size {
+                    ImageSize::Fixed(_) => (),
+                    ImageSize::Swapchain | ImageSize::Calculated(_) => {
+                        let vk_image = create_image(
+                            &device,
+                            &allocator,
+                            &image.name,
+                            image.size.to_extent(swapchain_image_extent),
+                            image.format,
+                            image.usage,
+                            vk::ImageSubresourceRange {
+                                aspect_mask: image.aspect,
+                                base_mip_level: 0,
+                                level_count: 1,
+                                base_array_layer: 0,
+                                layer_count: 1,
+                            },
+                        );
+                        set_name(vk_image.image, &format!("{}: {}", image.name, i));
+                        let image_resource = manager.image_resources.get_mut(&image.uid).unwrap();
+                        // the other image will be dropped and cleaned up
+                        let image = &mut image_resource.backing[i];
+                        image.image = vk_image;
+                        image.layout = vk::ImageLayout::UNDEFINED;
+                        image.last_access = vk::AccessFlags2::NONE;
+                        image.last_written_frame = usize::MAX;
+                        image.last_stage = vk::PipelineStageFlags2::NONE;
+                    }
+                }
+            }
         }
     }
 }
@@ -533,7 +592,7 @@ impl GraphicsPipelineBuilder {
             format,
             IndexBy::FrameInFlight,
             ImageAccess::ColorTarget,
-            vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST,
             vk::ImageAspectFlags::COLOR,
         );
         self.manager
@@ -574,7 +633,7 @@ impl GraphicsPipelineBuilder {
             format,
             IndexBy::FrameInFlight,
             ImageAccess::StorageWrite,
-            vk::ImageUsageFlags::STORAGE,
+            vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST,
             vk::ImageAspectFlags::COLOR,
         );
         self.manager
@@ -658,6 +717,7 @@ struct FullImage {
     index_by: IndexBy,
     usage: vk::ImageUsageFlags,
     aspect: vk::ImageAspectFlags,
+    imported: bool,
 }
 #[derive(Debug)]
 pub struct ImageResource {
@@ -670,7 +730,10 @@ struct BackingImage {
     // this will be preemptively updated, but should reflect the current guess as to its layout
     // after te current pipeline runs
     layout: vk::ImageLayout,
-    // set this to the current frame in flight index on first write, to use
+    last_access: vk::AccessFlags2,
+    last_stage: vk::PipelineStageFlags2,
+    aspect_flags: vk::ImageAspectFlags,
+    // set this to a monotically increasnig counter
     // vk::AttachmentLoadOp::CLEAR, then after that it can use vk::AttachmentLoadOp::LOAD
     last_written_frame: usize,
 }
@@ -706,6 +769,7 @@ struct PipelineManagerInner {
     image_resources: HashMap<usize, ImageResource>,
     descriptor_managers: [descriptors2::DescriptorManager; FRAMES_IN_FLIGHT],
     next_uid: usize,
+    frame_index: usize,
 }
 impl PipelineManagerInner {
     fn new(device: Arc<ash::Device>, allocator: SharedAllocator) -> Self {
@@ -714,6 +778,7 @@ impl PipelineManagerInner {
             images: Vec::new(),
             allocator: allocator.clone(),
             image_resources: HashMap::new(),
+            frame_index: 0,
             pipelines: Vec::new(),
             next_uid: 0,
             descriptor_managers: std::array::from_fn(|_| {
@@ -762,7 +827,7 @@ impl PipelineManagerInner {
             format,
             IndexBy::None,
             ImageAccess::None,
-            vk::ImageUsageFlags::empty(),
+            vk::ImageUsageFlags::TRANSFER_DST,
             vk::ImageAspectFlags::empty(),
         )
     }
@@ -799,6 +864,7 @@ impl PipelineManagerInner {
         self.images.push(FullImage {
             name: name.to_owned(),
             uid,
+            imported: false,
             format,
             size: ImageSize::Swapchain,
             index_by,
@@ -821,17 +887,10 @@ impl PipelineManagerInner {
             format,
             size: ImageSize::Swapchain,
             index_by,
-            usage: vk::ImageUsageFlags::empty(),
+            imported: true,
+            usage: vk::ImageUsageFlags::TRANSFER_DST,
             aspect: vk::ImageAspectFlags::empty(),
         });
-        self.image_resources.insert(
-            uid,
-            // make a "empty image" update imported image should fill this in
-            ImageResource {
-                backing: Vec::new(),
-                index_by,
-            },
-        );
         ImageHandle {
             idx: self.images.len() - 1,
             uid,
@@ -846,6 +905,26 @@ impl PipelineManagerInner {
         i: Vec<vk::Image>,
         v: Vec<vk::ImageView>,
     ) {
+        let image = &self.images[image.idx];
+        if !image.imported {
+            panic!(
+                "attempted to update imported images for a non imported image: {}",
+                image.name
+            );
+        }
+        let aspect_flags = if is_depth_format(image.format) {
+            //TODO: need to check if the image supports stencil operations, but not important yet
+            vk::ImageAspectFlags::DEPTH
+        } else {
+            vk::ImageAspectFlags::COLOR
+        };
+        self.image_resources.insert(
+            image.uid,
+            ImageResource {
+                index_by: IndexBy::SwapchainImageIndex,
+                backing: Vec::new(),
+            },
+        );
         let imported_image = self.image_resources.get_mut(&image.uid).unwrap();
         for (idx, image) in i.iter().enumerate() {
             imported_image.backing.push(BackingImage {
@@ -854,6 +933,9 @@ impl PipelineManagerInner {
                     view: v[idx],
                     allocation: None,
                 },
+                last_access: vk::AccessFlags2::NONE,
+                aspect_flags,
+                last_stage: vk::PipelineStageFlags2::NONE,
                 layout: vk::ImageLayout::UNDEFINED,
                 // never equal to the current frame, so this will always be written to the next frame
                 last_written_frame: usize::MAX,
@@ -917,7 +999,7 @@ impl PipelineManagerInner {
                     .clone()
                     .unwrap_or(DepthStencilState::disabled()),
             )
-            .blend_all(decl.blend_all.unwrap_or_default())
+            .blend_all(opaque())
             .cull(decl.cull_mode.unwrap_or(vk::CullModeFlags::BACK))
     }
 }
@@ -948,96 +1030,238 @@ impl CompiledRenderGraph {
     ) -> Vec<GraphCommand> {
         let mut commands = Vec::new();
         let mut manager = self.manager.borrow_mut();
-        for i in 0..self.execs.len() {
-            let execution = &self.execs[i];
+        for execution in &self.execs {
             let decl = &manager.pipelines[execution.pipeline.idx];
             let pipeline_name = decl.name.clone();
+            let frame_index = manager.frame_index;
 
             match decl.entry {
                 PipelineEntry::Graphics { .. } => {
                     let mut color_attachments = Vec::new();
                     let mut depth = vk::RenderingAttachmentInfo::default();
                     for usage in &execution.uses {
+                        let dst_layout;
+                        let dst_stage;
+                        let dst_access;
+
+                        let image_name = manager.get_image(*usage).name.clone();
+                        let image = manager
+                            .image_resources
+                            .get_mut(&usage.uid)
+                            .expect("should always be found");
+                        let image_index = image
+                            .index_by
+                            .to_index(frame_in_flight, swapchain_image_index);
+                        let image = &mut image.backing[image_index];
+                        let image_needs_clear = image.last_written_frame != frame_index;
+                        if image_needs_clear
+                            && (image.aspect_flags & vk::ImageAspectFlags::DEPTH)
+                                == vk::ImageAspectFlags::empty()
+                        {
+                            // let layout_transition = build_layout_transition(
+                            //     vk::ImageLayout::GENERAL,
+                            //     image,
+                            //     vk::PipelineStageFlags2::CLEAR,
+                            //     vk::AccessFlags2::TRANSFER_WRITE,
+                            // );
+                            // commands.extend(layout_transition);
+                            // commands.push(GraphCommand::ClearImage {
+                            //     image: image.image.image,
+                            //     image_layout: vk::ImageLayout::GENERAL,
+                            //     range: vk::ImageSubresourceRange {
+                            //         aspect_mask: image.aspect_flags,
+                            //         base_mip_level: 0,
+                            //         level_count: 1,
+                            //         base_array_layer: 0,
+                            //         layer_count: 1,
+                            //     },
+                            // });
+                        }
+
                         match usage.access_mode {
                             ImageAccess::ColorTarget => {
-                                let image = manager
-                                    .image_resources
-                                    .get_mut(&usage.uid)
-                                    .expect("should always be found");
-
-                                let image_index = image
-                                    .index_by
-                                    .to_index(frame_in_flight, swapchain_image_index);
-                                let image = &mut image.backing[image_index];
-                                let load_op = if image.last_written_frame == frame_in_flight {
-                                    vk::AttachmentLoadOp::LOAD
-                                } else {
-                                    image.last_written_frame = frame_in_flight;
+                                let load_op = if image_needs_clear {
                                     vk::AttachmentLoadOp::CLEAR
+                                } else {
+                                    vk::AttachmentLoadOp::LOAD
                                 };
+                                dst_layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+                                dst_stage = vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT;
+                                dst_access = vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+                                    | vk::AccessFlags2::COLOR_ATTACHMENT_READ;
                                 color_attachments.push(vk::RenderingAttachmentInfo {
                                     image_view: image.image.view,
-                                    image_layout: image.layout,
+                                    image_layout: dst_layout,
                                     load_op,
                                     store_op: vk::AttachmentStoreOp::STORE,
                                     ..Default::default()
                                 });
                             }
                             ImageAccess::DepthTarget => {
-                                let image = manager.image_resources.get_mut(&usage.uid).unwrap();
+                                dst_layout = vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL;
+                                //PERF: i need to find some system which tracks the old accesses,
+                                //and puts in the new flags smartly because if the old flag was
+                                //write, then the new one needs to block on reads, instead of
+                                //blocking on both
+                                dst_stage = vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                                    | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS;
+                                dst_access = vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE
+                                    | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ;
 
-                                let image_index = match image.index_by {
-                                    IndexBy::FrameInFlight => frame_in_flight,
-                                    IndexBy::SwapchainImageIndex => swapchain_image_index,
-                                    IndexBy::None => 0,
-                                };
-                                let image = &mut image.backing[image_index];
-                                let load_op = if image.last_written_frame == frame_in_flight {
-                                    vk::AttachmentLoadOp::LOAD
-                                } else {
-                                    image.last_written_frame = frame_in_flight;
+                                let load_op = if image_needs_clear {
                                     vk::AttachmentLoadOp::CLEAR
+                                } else {
+                                    vk::AttachmentLoadOp::LOAD
                                 };
                                 depth = vk::RenderingAttachmentInfo {
                                     image_view: image.image.view,
-                                    image_layout: image.layout,
+                                    image_layout: dst_layout,
                                     load_op,
                                     store_op: vk::AttachmentStoreOp::STORE,
                                     ..Default::default()
                                 };
                             }
+                            ImageAccess::Sampled => {
+                                dst_layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+                                //PERF: this should instead be based on where exactly the shader
+                                //reads, whether in the vertex or fragment shader, top of pipe
+                                //should be fine
+                                dst_stage = vk::PipelineStageFlags2::ALL_GRAPHICS;
+                                dst_access = vk::AccessFlags2::COLOR_ATTACHMENT_READ;
+                            }
                             ImageAccess::StorageRead
                             | ImageAccess::StorageWrite
-                            | ImageAccess::StorageReadWrite => (), // intentionally empty, descriptor
+                            | ImageAccess::StorageReadWrite => {
+                                dst_layout = vk::ImageLayout::GENERAL;
+                                // TODO: i have absolutely no idea if this is right, read the spec
+                                // but im lazy
+                                dst_stage = vk::PipelineStageFlags2::TOP_OF_PIPE;
+                                dst_access = vk::AccessFlags2::SHADER_STORAGE_READ
+                                    | vk::AccessFlags2::SHADER_STORAGE_WRITE;
+                            } // intentionally empty, descriptor
                             // manager is what binds here
                             ImageAccess::None => panic!(
                                 "image:{} must eventuall have a usage, call .writes or .storage_image on pipeline {}",
                                 manager.get_image(*usage).name,
                                 pipeline_name
                             ),
-                            ImageAccess::Sampled => (),
                         }
+                        let layout_transition =
+                            build_layout_transition(dst_layout, image, dst_stage, dst_access);
+                        if let Some(trasition) = layout_transition {
+                            commands.push(trasition);
+                        }
+                        image.last_written_frame = frame_index;
                     }
                     commands.push(GraphCommand::BeginRendering {
                         color_attachments,
                         depth,
                     });
-                    commands.push(GraphCommand::BindPipeline(
+                    commands.push(GraphCommand::RunPipeline(
                         vk::PipelineBindPoint::GRAPHICS,
                         execution.pipeline,
                     ));
                     commands.push(GraphCommand::EndRendering);
                 }
                 PipelineEntry::Compute(_) => {
-                    commands.push(GraphCommand::BindPipeline(
+                    for usage in &execution.uses {
+                        let image = manager
+                            .image_resources
+                            .get_mut(&usage.uid)
+                            .expect("should always be found");
+                        let image_needs_clear = image.backing[image
+                            .index_by
+                            .to_index(frame_in_flight, swapchain_image_index)]
+                        .last_written_frame
+                            != frame_index;
+                        let (dst_layout, dst_stage, dst_access) = match usage.access_mode {
+                            ImageAccess::ColorTarget => unreachable!(
+                                "the api should not allow for color targets on compute pipelines"
+                            ),
+                            ImageAccess::DepthTarget => unreachable!(
+                                "the api should not allow for depth targets on compute pipelines"
+                            ),
+                            ImageAccess::Sampled => (
+                                //TODO: this is stupid, it should be read only, its a problem with the api, and would be
+                                //much easier to fix with shader reflection
+                                vk::ImageLayout::GENERAL,
+                                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                                vk::AccessFlags2::SHADER_STORAGE_READ,
+                            ),
+                            //TODO: this type might not need to exist at all, i am not sure, perhaps
+                            //it does for image sampler stuff but i dont think so
+                            ImageAccess::StorageRead => (
+                                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                                vk::AccessFlags2::SHADER_STORAGE_READ,
+                            ),
+                            ImageAccess::StorageWrite => (
+                                vk::ImageLayout::GENERAL,
+                                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                            ),
+                            ImageAccess::StorageReadWrite => (
+                                vk::ImageLayout::GENERAL,
+                                vk::PipelineStageFlags2::COMPUTE_SHADER
+                                    | vk::PipelineStageFlags2::CLEAR,
+                                vk::AccessFlags2::SHADER_STORAGE_READ
+                                    | vk::AccessFlags2::SHADER_STORAGE_WRITE
+                                    | vk::AccessFlags2::TRANSFER_WRITE,
+                            ),
+                            ImageAccess::None => unreachable!(),
+                        };
+                        let layout_transition = build_layout_transition(
+                            dst_layout,
+                            &mut image.backing[image
+                                .index_by
+                                .to_index(frame_in_flight, swapchain_image_index)],
+                            dst_stage,
+                            dst_access,
+                        );
+                        if let Some(trasition) = layout_transition {
+                            commands.push(trasition);
+                        }
+                        image.backing[image
+                            .index_by
+                            .to_index(frame_in_flight, swapchain_image_index)]
+                        .last_written_frame = frame_index;
+                    }
+                    commands.push(GraphCommand::RunPipeline(
                         vk::PipelineBindPoint::COMPUTE,
                         execution.pipeline,
                     ));
                 }
             }
         }
+        manager.frame_index += 1;
         commands
     }
+}
+
+fn build_layout_transition(
+    target_layout: vk::ImageLayout,
+    image: &mut BackingImage,
+    dst_stage: vk::PipelineStageFlags2,
+    dst_access: vk::AccessFlags2,
+) -> Option<GraphCommand> {
+    let transition = if target_layout != image.layout {
+        Some(GraphCommand::ImageBarrier {
+            image: image.image.image,
+            src_layout: image.layout,
+            dst_layout: target_layout,
+            src_stage: image.last_stage,
+            dst_stage,
+            src_access: image.last_access,
+            dst_access,
+            aspect_mask: image.aspect_flags,
+        })
+    } else {
+        None
+    };
+    image.last_stage = dst_stage;
+    image.last_access = dst_access;
+    image.layout = target_layout;
+    transition
 }
 impl CompiledRenderGraph {
     pub fn global_sampler(&self) -> vk::Sampler {
@@ -1079,7 +1303,7 @@ pub enum GraphCommand {
         dst_access: vk::AccessFlags2,
         aspect_mask: vk::ImageAspectFlags,
     },
-    BindPipeline(vk::PipelineBindPoint, Pipeline),
+    RunPipeline(vk::PipelineBindPoint, Pipeline),
 }
 fn is_depth_format(format: vk::Format) -> bool {
     matches!(

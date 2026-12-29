@@ -1,1 +1,1 @@
-khronos_validation.duplicate_message_limit = 0
+khronos_validation.duplicate_message_limit = 10
