@@ -29,6 +29,8 @@ use crate::{
     resources::{ResourceManager, Texture},
     vulkan::VulkanContext,
 };
+
+pub static RUNNING_UNDER_RENDERDOC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 #[derive(Debug, Copy, Clone, Default, LuaRef)]
 pub struct Controllable {
     pub speed: f32,
@@ -755,9 +757,15 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { .. } => {
-                window
-                    .set_cursor_grab(winit::window::CursorGrabMode::Locked)
-                    .unwrap_or(());
+                if *RUNNING_UNDER_RENDERDOC.get().unwrap() {
+                    window
+                        .set_cursor_grab(winit::window::CursorGrabMode::Confined)
+                        .unwrap_or(());
+                } else {
+                    window
+                        .set_cursor_grab(winit::window::CursorGrabMode::Locked)
+                        .unwrap_or(());
+                }
                 window.set_cursor_visible(false);
                 self.world.get_mut_resource::<MouseState>().unwrap().locked = true;
             }
