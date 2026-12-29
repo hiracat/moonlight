@@ -16,7 +16,7 @@ use crate::{
         swapchain::image_attachments::{Image, create_image},
     },
     resources::{ResourceManager, VertexLayout},
-    vulkan::SharedAllocator,
+    vulkan::{SharedAllocator, set_name},
 };
 
 pub struct PipelineManager {
@@ -327,6 +327,7 @@ impl PipelineManager {
                         )
                         .unwrap(),
                     ));
+                    set_name(pipelines.last().unwrap().1, &manager.pipelines[i].name);
                 }
                 PipelineEntry::Compute(_) => {
                     let pipeline_layout = manager.descriptor_managers[0]
@@ -334,6 +335,7 @@ impl PipelineManager {
                     for dm in manager.descriptor_managers.iter_mut().skip(1) {
                         dm.add_compute_pipeline(pipeline_handle, shader_data.1.clone());
                     }
+
                     pipelines.push((
                         pipeline_handle,
                         create_compute_pipeline(
@@ -343,6 +345,7 @@ impl PipelineManager {
                         )
                         .unwrap(),
                     ));
+                    set_name(pipelines.last().unwrap().1, &manager.pipelines[i].name);
                 }
             }
         }
@@ -508,6 +511,10 @@ impl GraphicsPipelineBuilder {
         image
     }
     pub fn depth(self, mut image: ImageHandle, depth_state: DepthStencilState) -> ImageHandle {
+        image.access_mode = ImageAccess::DepthTarget;
+        self.manager.borrow_mut().images[image.idx].usage |=
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
+        self.manager.borrow_mut().images[image.idx].aspect |= vk::ImageAspectFlags::DEPTH;
         self.manager
             .borrow_mut()
             .get_pipeline_decl(self.pipeline)
@@ -538,6 +545,9 @@ impl GraphicsPipelineBuilder {
         image
     }
     pub fn write(&mut self, mut image: ImageHandle) -> ImageHandle {
+        image.access_mode = ImageAccess::ColorTarget;
+        self.manager.borrow_mut().images[image.idx].usage |= vk::ImageUsageFlags::COLOR_ATTACHMENT;
+        self.manager.borrow_mut().images[image.idx].aspect |= vk::ImageAspectFlags::COLOR;
         self.manager
             .borrow_mut()
             .get_pipeline_decl(self.pipeline)
@@ -547,6 +557,9 @@ impl GraphicsPipelineBuilder {
         image
     }
     pub fn storage_image(&mut self, mut image: ImageHandle) -> ImageHandle {
+        image.access_mode = ImageAccess::StorageReadWrite;
+        self.manager.borrow_mut().images[image.idx].usage |= vk::ImageUsageFlags::STORAGE;
+        self.manager.borrow_mut().images[image.idx].aspect |= vk::ImageAspectFlags::COLOR;
         self.manager
             .borrow_mut()
             .get_pipeline_decl(self.pipeline)
@@ -572,7 +585,9 @@ impl GraphicsPipelineBuilder {
         image.generation += 1;
         image
     }
-    pub fn reads(&mut self, image: ImageHandle) {
+    pub fn reads(&mut self, mut image: ImageHandle) {
+        image.access_mode = ImageAccess::Sampled;
+        self.manager.borrow_mut().images[image.idx].usage |= vk::ImageUsageFlags::SAMPLED;
         self.manager
             .borrow_mut()
             .get_pipeline_decl(self.pipeline)
@@ -600,6 +615,8 @@ impl ComputePipelineBuilder {
     }
     pub fn storage_image(&mut self, mut image: ImageHandle) -> ImageHandle {
         image.access_mode = ImageAccess::StorageReadWrite;
+        self.manager.borrow_mut().images[image.idx].usage |= vk::ImageUsageFlags::STORAGE;
+        self.manager.borrow_mut().images[image.idx].aspect |= vk::ImageAspectFlags::COLOR;
         self.manager
             .borrow_mut()
             .get_pipeline_decl(self.pipeline)
@@ -608,7 +625,10 @@ impl ComputePipelineBuilder {
         image.generation += 1;
         image
     }
-    pub fn reads(&mut self, image: ImageHandle) {
+    pub fn reads(&mut self, mut image: ImageHandle) {
+        image.access_mode = ImageAccess::Sampled;
+        self.manager.borrow_mut().images[image.idx].usage |= vk::ImageUsageFlags::SAMPLED;
+        self.manager.borrow_mut().images[image.idx].aspect |= vk::ImageAspectFlags::COLOR;
         self.manager
             .borrow_mut()
             .get_pipeline_decl(self.pipeline)
