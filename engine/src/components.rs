@@ -1,14 +1,13 @@
 #![allow(dead_code)]
 
-use proc_macros::LuaRef;
 use ultraviolet::{self as uv, Vec3};
 
-#[derive(LuaRef, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Time {
     pub delta_time: f32,
 }
 
-#[derive(LuaRef, Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Transform {
     pub position: uv::Vec3,
     pub rotation: uv::Rotor3,
@@ -46,7 +45,7 @@ impl Transform {
     }
 }
 
-#[derive(LuaRef, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Camera {
     pub position: uv::Vec3,
     pub rotation: uv::Rotor3,
@@ -75,7 +74,7 @@ impl Camera {
     }
 }
 
-#[derive(LuaRef, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct AmbientLight {
     pub color: uv::Vec3,
     pub intensity: f32,
@@ -87,7 +86,7 @@ impl AmbientLight {
     }
 }
 
-#[derive(LuaRef, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct PointLight {
     pub color: uv::Vec3,
     pub size: f32,
@@ -99,7 +98,7 @@ impl PointLight {
     }
 }
 
-#[derive(LuaRef, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DirectionalLight {
     pub sun_position: uv::Vec3,
     pub sun_color: uv::Vec3,

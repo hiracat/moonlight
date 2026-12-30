@@ -11,7 +11,6 @@ use std::{
     slice,
 };
 
-use proc_macros::LuaVal;
 macro_rules! assert_unique_types {
     ($($ty:ident)+) => {
         {
@@ -382,8 +381,7 @@ impl Default for EntityId {
     }
 }
 
-#[derive(Debug, Ord, PartialOrd, Eq, Hash, PartialEq, Clone, LuaVal)]
-#[lua(no_default)]
+#[derive(Debug, Ord, PartialOrd, Eq, Hash, PartialEq, Clone)]
 pub struct EntityName {
     pub name: String,
 }

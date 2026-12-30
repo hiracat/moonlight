@@ -1,5 +1,5 @@
 [package]
-name = "proc-macros"
+name = "proc-macros-impl"
 version = "0.1.0"
 edition = "2024"
 
@@ -9,7 +9,5 @@ proc-macro = true
 [dependencies]
 proc-macro2 = "1.0.106"
 quote = "1.0.45"
-syn = "2.0.117"
-
-[features]
-internal = []
+syn = "3.0.12"
+lua-derives = { path = "../lua-derives/" }

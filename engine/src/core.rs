@@ -1,9 +1,8 @@
-use std::{collections::HashSet, ptr, sync::Arc, time::Instant};
+use std::{collections::HashSet, path, ptr, sync::Arc, time::Instant};
 use tracing::info;
 
 use ash::vk;
 use image::{ImageBuffer, Luma};
-use proc_macros::LuaRef;
 use ultraviolet::Vec3;
 use winit::{
     application::ApplicationHandler,
@@ -18,7 +17,7 @@ use crate::{
     animations::update_animations,
     components::{Camera, Time},
     ecs::World,
-    lua::{LuaVM, PrintOnError},
+    lua::LuaVM,
     renderers::{
         ui::UIRenderer,
         world::{
@@ -31,7 +30,7 @@ use crate::{
 };
 
 pub static RUNNING_UNDER_RENDERDOC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-#[derive(Debug, Copy, Clone, Default, LuaRef)]
+#[derive(Debug, Copy, Clone, Default)]
 pub struct Controllable {
     pub speed: f32,
     pub sprint_speed: f32,
@@ -584,7 +583,7 @@ impl App {
         event_loop.run_app(self).unwrap();
     }
 
-    pub fn new(lua_path: &str) -> Self {
+    pub fn new(lua_path: &path::Path) -> Self {
         App {
             engine: None,
             game: Game::default(),
@@ -627,11 +626,12 @@ impl ApplicationHandler for App {
 
         for sys in &self.game.on_start {
             match sys {
-                System::Lua(l) => {
-                    let err =
-                        self.lua
-                            .run_script(&mut self.world, self.engine.as_mut().unwrap(), l);
-                    err.print_on_error();
+                System::Lua(entry_point) => {
+                    self.lua.run_script(
+                        &mut self.world,
+                        self.engine.as_mut().unwrap(),
+                        entry_point,
+                    );
                 }
                 System::Rust(r) => r(&mut self.world, self.engine.as_mut().unwrap()),
             }
@@ -668,13 +668,12 @@ impl ApplicationHandler for App {
                 info!("close button pressed");
                 for sys in &self.game.on_close {
                     match sys {
-                        System::Lua(l) => {
-                            let err = self.lua.run_script(
+                        System::Lua(entry_point) => {
+                            self.lua.run_script(
                                 &mut self.world,
                                 self.engine.as_mut().unwrap(),
-                                l,
+                                entry_point,
                             );
-                            err.print_on_error();
                         }
                         System::Rust(r) => r(&mut self.world, self.engine.as_mut().unwrap()),
                     }
@@ -691,13 +690,12 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 for sys in &self.game.on_update {
                     match sys {
-                        System::Lua(l) => {
-                            let err = self.lua.run_script(
+                        System::Lua(entry_point) => {
+                            self.lua.run_script(
                                 &mut self.world,
                                 self.engine.as_mut().unwrap(),
-                                l,
+                                entry_point,
                             );
-                            err.print_on_error();
                         }
                         System::Rust(r) => r(&mut self.world, self.engine.as_mut().unwrap()),
                     }
@@ -803,14 +801,12 @@ impl ApplicationHandler for App {
     }
 }
 
-#[derive(Debug, Clone, LuaRef)]
-#[lua(no_default)]
+#[derive(Debug, Clone)]
 pub struct TerrainMap {
     pub size: f32,
     pub height: f32,
     pub resolution: u32,
     pub map: Texture,
-    #[lua(skip)]
     pub cpu_map: ImageBuffer<Luma<f32>, Vec<f32>>,
 }
 impl TerrainMap {

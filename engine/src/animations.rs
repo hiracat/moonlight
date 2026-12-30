@@ -1,4 +1,3 @@
-use proc_macros::{LuaUnion, LuaVal};
 use ultraviolet::Slerp;
 
 use crate::{
@@ -7,14 +6,13 @@ use crate::{
     resources::{Animated, Animation, AnimationResources, Keyframes, Mesh, SsboRegistry},
 };
 
-#[derive(LuaVal, Clone, Debug)]
-#[lua(no_default)]
+#[derive(Clone, Debug)]
 pub struct BlendTo {
     pub delay: f32,
     pub target: Animation,
 }
 
-#[derive(Debug, Clone, LuaUnion, Default)]
+#[derive(Debug, Clone, Default)]
 pub enum PlaybackMode {
     /// Play and loop immediately
     Loop(Animation),
@@ -31,13 +29,11 @@ pub enum PlaybackMode {
     Stopped,
 }
 
-#[derive(Debug, Clone, LuaVal)]
-#[lua(no_default)]
+#[derive(Debug, Clone)]
 pub struct Then {
     next_mode: Box<PlaybackMode>,
 }
-#[derive(Debug, Clone, LuaVal)]
-#[lua(no_default)]
+#[derive(Debug, Clone)]
 pub struct Blend {
     blend_progress: f32,
     /// if > 0, wait this long before even starting the source

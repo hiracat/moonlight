@@ -2,7 +2,8 @@
 members = [
     "game",
     "engine",
-    "proc-macros",
+    "proc-macros-impl",
+    "lua-derives",
 ]
 resolver = "3"
 

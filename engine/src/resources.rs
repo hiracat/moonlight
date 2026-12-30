@@ -8,7 +8,6 @@ use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use educe::Educe;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme};
 use image::{DynamicImage, EncodableLayout, GenericImage, ImageReader, Rgba};
-use proc_macros::LuaRef;
 use ultraviolet as uv;
 
 use crate::{
@@ -94,19 +93,17 @@ pub enum TextureFormat {
     HeightF32,
 }
 
-#[derive(Debug, Copy, Clone, LuaRef)]
-#[lua(no_default)]
+#[derive(Debug, Copy, Clone)]
+
 pub struct Skeleton {
     // TODO:just the index into the skeletons array(need to find a way to remove, but might just have to
     // waste some memory, or use option and waste some indices
-    #[lua(skip)]
     pub(crate) id: usize,
 }
-#[derive(Debug, Copy, Clone, LuaRef)]
-#[lua(no_default)]
+#[derive(Debug, Copy, Clone)]
+
 pub struct Animation {
     // the index of the inner vec, so accessing an animation requires a skeleton and an animation
-    #[lua(skip)]
     pub(crate) id: usize,
 }
 pub struct AnimationResources {
@@ -219,8 +216,8 @@ impl AnimationResources {
 // marks a entity as having animations, and stores references to the animations(should be
 // reconstructable from a file path, but thats deferred til serialization)
 // referenced https://www.youtube.com/watch?v=da6d28IylL8 to make this, and https://whoisryosuke.com/blog/2022/importing-gltf-with-wgpu-and-rust
-#[derive(Debug, Clone, LuaRef)]
-#[lua(no_default)]
+#[derive(Debug, Clone)]
+
 pub struct Animated {
     pub skeleton: Skeleton,
     pub mode: PlaybackMode,
@@ -438,21 +435,20 @@ fn build_hierarchy(
     }
 }
 
-#[derive(Default, LuaRef, Debug, Clone, Copy)]
-#[lua(no_default)]
+#[derive(Default, Debug, Clone, Copy)]
+
 pub struct Material {
     pub albedo: Texture,
     pub alpha_clip: Option<f32>,
 }
 
-#[derive(Default, LuaRef, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy)]
 pub struct Texture {
-    #[lua(skip)]
     id: usize,
 }
 
-#[derive(LuaRef, Debug, Clone, Copy)]
-#[lua(no_default)]
+#[derive(Debug, Clone, Copy)]
+
 pub struct Skybox {
     pub(crate) material: Material,
 }
@@ -471,10 +467,9 @@ impl Material {
         Self { albedo, alpha_clip }
     }
 }
-#[derive(LuaRef, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[lua(no_default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+
 pub struct Mesh {
-    #[lua(skip)]
     id: usize,
     pub animated: bool,
 }

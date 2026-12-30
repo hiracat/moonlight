@@ -1,9 +1,8 @@
 use moonlight::ecs;
 use moonlight::lua;
-use proc_macros::LuaUnion;
-use proc_macros::LuaVal;
 use std::collections::HashMap;
 use std::f32::consts::PI;
+use std::path::Path;
 use std::sync::OnceLock;
 use tracing_subscriber::reload;
 use ultraviolet::Bivec3;
@@ -16,7 +15,6 @@ use moonlight::{
     physics::{Collider, Obb, RigidBody},
     resources::{self, Skybox},
 };
-use proc_macros::LuaRef;
 use tracing::{trace, warn};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 use ultraviolet::{Rotor3, Slerp, Vec3};
@@ -24,7 +22,7 @@ use winit::keyboard::KeyCode;
 
 // ── Resources ────────────────────────────────────────────
 
-#[derive(Debug, LuaRef, Default, Clone)]
+#[derive(Debug, Default, Clone)]
 struct CameraOffset {
     offset: Vec3,
 }
@@ -51,7 +49,7 @@ fn init_tracing() {
 pub fn setup_game() -> App {
     init_tracing();
 
-    let mut app = App::new("data/scripts/main.lua");
+    let mut app = App::new(Path::new("data/scripts/main.lua"));
     app.game.on_start.push(System::Rust(start));
     app.game.on_update.push(System::Rust(game_update));
     app.game.on_update.push(System::Lua("Update".to_string()));
@@ -59,7 +57,7 @@ pub fn setup_game() -> App {
     app
 }
 
-#[derive(LuaRef, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct Config {
     gravity_strength: f32,
 }
@@ -71,7 +69,7 @@ impl Default for Config {
     }
 }
 
-#[derive(LuaRef, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct TracingConfig {
     pub level: String,
     pub player: Option<String>,
@@ -356,7 +354,7 @@ fn game_update(world: &mut World, _engine: &mut Engine) {
     camera_update(world, delta_time, camera_offset);
 }
 
-#[derive(LuaVal, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 pub struct Slider {
     value: f32,
     min: f32,
@@ -364,22 +362,22 @@ pub struct Slider {
     label: Option<String>,
 }
 
-#[derive(LuaVal, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 pub struct Button {
     clicked: bool,
     label: Option<String>,
 }
 
-#[derive(LuaVal, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 pub struct Label {
     text: String,
 }
-#[derive(LuaVal, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 pub struct TextInput {
     value: String,
     label: Option<String>,
 }
-#[derive(LuaVal, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 pub struct NumberInput {
     value: f32,
     min: f32,
@@ -387,8 +385,7 @@ pub struct NumberInput {
     label: Option<String>,
 }
 
-#[derive(LuaRef, Clone, Default, Debug)]
-#[lua(no_default)]
+#[derive(Clone, Default, Debug)]
 struct UIStuff {
     // path to widget
     widgets: HashMap<String, Widget>,
@@ -396,43 +393,43 @@ struct UIStuff {
     show_settings: bool,
 }
 
-#[derive(LuaVal, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 struct UISchema {
     windows: Vec<WindowSchema>,
 }
 
-#[derive(LuaVal, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 struct WindowSchema {
     name: String,
     fields: Vec<LayoutItem>,
 }
-#[derive(LuaUnion, Clone, Hash, PartialEq, Eq, Debug)]
-#[lua(no_default)]
+#[derive(Clone, Hash, PartialEq, Eq, Debug)]
+
 pub enum LayoutItem {
     Field(String),
     Row(Row),
     Column(Collumn),
     Scroll(ScrollArea),
 }
-#[derive(LuaVal, Debug, Clone, Hash, PartialEq, Eq)]
-#[lua(no_default)]
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+
 pub struct Row {
     items: Vec<LayoutItem>,
 }
-#[derive(LuaVal, Clone, Hash, PartialEq, Eq, Debug)]
-#[lua(no_default)]
+#[derive(Clone, Hash, PartialEq, Eq, Debug)]
+
 pub struct Collumn {
     items: Vec<LayoutItem>,
 }
-#[derive(LuaVal, Clone, Hash, PartialEq, Eq, Debug)]
-#[lua(no_default)]
+#[derive(Clone, Hash, PartialEq, Eq, Debug)]
+
 pub struct ScrollArea {
     items: Vec<LayoutItem>,
     visible_lines: usize,
 }
 
-#[derive(LuaUnion, Clone, Debug)]
-#[lua(no_default)]
+#[derive(Clone, Debug)]
+
 pub enum Widget {
     Slider(Slider),
     Button(Button),

@@ -1,16 +1,8 @@
-use proc_macro::TokenStream;
+use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
-use syn::{DeriveInput, parse_macro_input};
+use syn::DeriveInput;
 
-#[proc_macro_derive(LuaRef, attributes(lua))]
-pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
-    let krate = if cfg!(feature = "internal") {
-        quote!(crate)
-    } else {
-        quote!(::engine)
-    };
-
-    let input = parse_macro_input!(input as DeriveInput);
+pub fn derive_lua_reference(input: DeriveInput) -> TokenStream {
     let name = &input.ident;
     let ref_name = quote::format_ident!("{}Ref", name);
     let name_str = name.to_string();
@@ -32,7 +24,7 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
     let default_construct = if no_default {
         quote!(None)
     } else {
-        quote!(Some(|| Box::new(<#name>::default()) as Box<dyn #krate::ecs::DynamicComponent>))
+        quote!(Some(|| Box::new(<#name>::default()) as Box<dyn engine::ecs::DynamicComponent>))
     };
 
     let owned_name = quote::format_ident!("{}Owned", name);
@@ -65,14 +57,14 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
             fields.add_field_method_get(#field_name_str, |lua, this| {
                 let world = unsafe { &mut *this.world };
                 let field_val = match this.source {
-                    #krate::lua::ComponentSource::Entity(entity) => world
+                    engine::lua::ComponentSource::Entity(entity) => world
                         .get::<(#name,)>(entity)
                         .map_err(|e| ::mlua::Error::RuntimeError(
                                 format!("entity missing component {}: {:?}", #name_str, e)
                         ))?
                         .#field_name
                         .clone(),
-                    #krate::lua::ComponentSource::Resource => world
+                    engine::lua::ComponentSource::Resource => world
                         .get_resource::<#name>()
                         .ok_or_else(|| ::mlua::Error::RuntimeError(
                                 format!("resource {} missing", #name_str)
@@ -80,19 +72,19 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
                         .#field_name
                         .clone(),
                 };
-                <#field_type as #krate::lua::LuaSeralize>::to_lua(&field_val, lua, world)
+                <#field_type as engine::lua::LuaSeralize>::to_lua(&field_val, lua, world)
             });
 
             fields.add_field_method_set(#field_name_str, |_lua, this, val: ::mlua::Value| {
                 let world = unsafe { &mut *this.world };
-                let result = <#field_type as #krate::lua::LuaSeralize>::from_lua(&val, world)?;
+                let result = <#field_type as engine::lua::LuaSeralize>::from_lua(&val, world)?;
                 let comp = match this.source {
-                    #krate::lua::ComponentSource::Entity(entity) => world
+                    engine::lua::ComponentSource::Entity(entity) => world
                         .get_mut::<(#name,)>(entity)
                         .map_err(|e| ::mlua::Error::RuntimeError(
                                 format!("entity missing component {}: {:?}", #name_str, e)
                         ))?,
-                    #krate::lua::ComponentSource::Resource => world
+                    engine::lua::ComponentSource::Resource => world
                         .get_mut_resource::<#name>()
                         .ok_or_else(|| ::mlua::Error::RuntimeError(
                                 format!("resource {} missing", #name_str)
@@ -106,12 +98,12 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
         owned_data_fields.push(quote! {
             fields.add_field_method_get(#field_name_str, |lua, this| {
                 let world = unsafe { &mut *this.world };
-                <#field_type as #krate::lua::LuaSeralize>::to_lua(&this.value.#field_name, lua, world)
+                <#field_type as engine::lua::LuaSeralize>::to_lua(&this.value.#field_name, lua, world)
             });
 
             fields.add_field_method_set(#field_name_str, |_lua, this, val: ::mlua::Value| {
                 let world = unsafe { &mut *this.world };
-                let result = <#field_type as #krate::lua::LuaSeralize>::from_lua(&val, world)?;
+                let result = <#field_type as engine::lua::LuaSeralize>::from_lua(&val, world)?;
                 this.value.#field_name = result;
                 Ok(())
             });
@@ -120,13 +112,13 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
 
     quote! {
         pub struct #ref_name {
-            world: *mut #krate::ecs::World,
-            source: #krate::lua::ComponentSource,
+            world: *mut engine::ecs::World,
+            source: engine::lua::ComponentSource,
         }
         unsafe impl Send for #ref_name {}
 
         pub struct #owned_name {
-            world: *mut #krate::ecs::World,
+            world: *mut engine::ecs::World,
             value: #name,
         }
         unsafe impl Send for #owned_name {}
@@ -143,20 +135,20 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
             }
         }
 
-        impl #krate::lua::LuaSeralize for #name {
-            fn from_lua(value: &::mlua::Value, world: &mut #krate::ecs::World) -> ::mlua::Result<Self> {
+        impl engine::lua::LuaSeralize for #name {
+            fn from_lua(value: &::mlua::Value, world: &mut engine::ecs::World) -> ::mlua::Result<Self> {
                 match value {
                     ::mlua::Value::UserData(data) => {
                         if let Ok(data_ref) = data.borrow::<#ref_name>() {
                             Ok(match data_ref.source {
-                                #krate::lua::ComponentSource::Entity(entity) => {
+                                engine::lua::ComponentSource::Entity(entity) => {
                                     world.get::<(#name,)>(entity)
                                         .map(|x| x.clone())
                                         .map_err(|e| ::mlua::Error::RuntimeError(
                                                 format!("entity missing component {}: {:?}", #name_str, e)
                                         ))?
                                 },
-                                #krate::lua::ComponentSource::Resource => {
+                                engine::lua::ComponentSource::Resource => {
                                     world.get_resource::<#name>()
                                         .cloned()
                                         .ok_or_else(|| ::mlua::Error::RuntimeError(
@@ -178,9 +170,9 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
                 }
             }
 
-            fn to_lua(&self, lua: &::mlua::Lua, world: &mut #krate::ecs::World) -> ::mlua::Result<::mlua::Value> {
+            fn to_lua(&self, lua: &::mlua::Lua, world: &mut engine::ecs::World) -> ::mlua::Result<::mlua::Value> {
                 let ud = lua.create_userdata(#owned_name {
-                    world: world as *mut #krate::ecs::World,
+                    world: world as *mut engine::ecs::World,
                     value: self.clone(),
                 })?;
                 Ok(::mlua::Value::UserData(ud))
@@ -188,33 +180,33 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
         }
 
         inventory::submit! {
-            #krate::lua::LuaTypeDoc {
+            engine::lua::LuaTypeDoc {
                 name: #name_str,
                 fields: &[#(#lua_types)*],
             }
         }
 
         inventory::submit! {
-            #krate::lua::TypeRegistration {
+            engine::lua::TypeRegistration {
                 name: #name_str,
                 typeid: ::std::any::TypeId::of::<#name>(),
                 lua_from_entity: |entity, world, lua| {
                     let ud = lua.create_userdata(#ref_name {
                         world,
-                        source: #krate::lua::ComponentSource::Entity(entity),
+                        source: engine::lua::ComponentSource::Entity(entity),
                     })?;
                     Ok(::mlua::Value::UserData(ud))
                 },
                 lua_from_resource: |world, lua| {
                     let ud = lua.create_userdata(#ref_name {
                         world,
-                        source: #krate::lua::ComponentSource::Resource,
+                        source: engine::lua::ComponentSource::Resource,
                     })?;
                     Ok(::mlua::Value::UserData(ud))
                 },
                 dyn_from_lua: |value, world| {
-                    let val = <#name as #krate::lua::LuaSeralize>::from_lua(value, world)?;
-                    Ok(Box::new(val) as Box<dyn #krate::ecs::DynamicComponent>)
+                    let val = <#name as engine::lua::LuaSeralize>::from_lua(value, world)?;
+                    Ok(Box::new(val) as Box<dyn engine::ecs::DynamicComponent>)
                 },
                 default_construct: #default_construct,
             }
@@ -224,17 +216,10 @@ pub fn derive_lua_reference(input: TokenStream) -> TokenStream {
             fn assert_clone<T: Clone>() {}
             assert_clone::<#name>();
         };
-    }.into()
+    }
 }
 
-#[proc_macro_derive(LuaVal, attributes(lua))]
-pub fn derive_lua_value(input: TokenStream) -> TokenStream {
-    let krate = if cfg!(feature = "internal") {
-        quote!(crate)
-    } else {
-        quote!(::engine)
-    };
-    let input = parse_macro_input!(input as DeriveInput);
+pub fn derive_lua_value(input: DeriveInput) -> TokenStream {
     let name = &input.ident;
     let name_str = name.to_string();
 
@@ -257,7 +242,7 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
 
         table_set_fields.push(quote! {
             {
-                let lua_val = <#field_type as #krate::lua::LuaSeralize>::to_lua(
+                let lua_val = <#field_type as engine::lua::LuaSeralize>::to_lua(
                     &self.#field_name, lua, world
                 )?;
                 table.set(#field_name_str, lua_val)?;
@@ -267,7 +252,7 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
         struct_fields.push(quote! {
             #field_name: {
                 let lua_val = t.get::<::mlua::Value>(#field_name_str)?;
-                <#field_type as #krate::lua::LuaSeralize>::from_lua(&lua_val, world)?
+                <#field_type as engine::lua::LuaSeralize>::from_lua(&lua_val, world)?
             },
         });
     }
@@ -284,7 +269,7 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
     let default_construct = if no_default {
         quote!(None)
     } else {
-        quote!(Some(|| Box::new(<#name>::default()) as Box<dyn #krate::ecs::DynamicComponent>))
+        quote!(Some(|| Box::new(<#name>::default()) as Box<dyn engine::ecs::DynamicComponent>))
     };
 
     quote! {
@@ -293,8 +278,8 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
             assert_clone::<#name>();
         };
 
-        impl #krate::lua::LuaSeralize for #name {
-            fn from_lua(value: &::mlua::Value, world: &mut #krate::ecs::World) -> ::mlua::Result<Self> {
+        impl engine::lua::LuaSeralize for #name {
+            fn from_lua(value: &::mlua::Value, world: &mut engine::ecs::World) -> ::mlua::Result<Self> {
                 match value {
                     ::mlua::Value::Table(t) => Ok(#name {
                         #(#struct_fields)*
@@ -305,7 +290,7 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
                 }
             }
 
-            fn to_lua(&self, lua: &::mlua::Lua, world: &mut #krate::ecs::World) -> ::mlua::Result<::mlua::Value> {
+            fn to_lua(&self, lua: &::mlua::Lua, world: &mut engine::ecs::World) -> ::mlua::Result<::mlua::Value> {
                 let table = lua.create_table()?;
                 #(#table_set_fields)*
                 Ok(::mlua::Value::Table(table))
@@ -313,7 +298,7 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
         }
 
         inventory::submit! {
-            #krate::lua::TypeRegistration {
+            engine::lua::TypeRegistration {
                 name: #name_str,
                 typeid: ::std::any::TypeId::of::<#name>(),
                 lua_from_entity: |entity, world, lua| {
@@ -324,7 +309,7 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
                                 format!("entity missing component {}: {:?}", #name_str, e)
                         ))?
                         .clone();
-                    <#name as #krate::lua::LuaSeralize>::to_lua(&comp, lua, world_ref)
+                    <#name as engine::lua::LuaSeralize>::to_lua(&comp, lua, world_ref)
                 },
                 lua_from_resource: |world, lua| {
                     let world_ref = unsafe { &mut *world };
@@ -334,34 +319,26 @@ pub fn derive_lua_value(input: TokenStream) -> TokenStream {
                                 format!("resource {} missing", #name_str)
                         ))?
                         .clone();
-                    <#name as #krate::lua::LuaSeralize>::to_lua(&res, lua, world_ref)
+                    <#name as engine::lua::LuaSeralize>::to_lua(&res, lua, world_ref)
                 },
                 dyn_from_lua: |value, world| {
-                    let val = <#name as #krate::lua::LuaSeralize>::from_lua(value, world)?;
-                    Ok(Box::new(val) as Box<dyn #krate::ecs::DynamicComponent>)
+                    let val = <#name as engine::lua::LuaSeralize>::from_lua(value, world)?;
+                    Ok(Box::new(val) as Box<dyn engine::ecs::DynamicComponent>)
                 },
                 default_construct: #default_construct,
             }
         }
 
         inventory::submit! {
-            #krate::lua::LuaTypeDoc {
+            engine::lua::LuaTypeDoc {
                 name: #name_str,
                 fields: &[#(#lua_types)*],
             }
         }
-    }.into()
+    }
 }
 
-#[proc_macro_derive(LuaUnion, attributes(lua))]
-pub fn derive_lua_union(input: TokenStream) -> TokenStream {
-    let krate = if cfg!(feature = "internal") {
-        quote!(crate)
-    } else {
-        quote!(::engine)
-    };
-
-    let input = parse_macro_input!(input as DeriveInput);
+pub fn derive_lua_union(input: DeriveInput) -> TokenStream {
     let name = &input.ident;
     let name_str = name.to_string();
 
@@ -387,7 +364,7 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
     let default_construct = if no_default {
         quote!(None)
     } else {
-        quote!(Some(|| Box::new(<#name>::default()) as Box<dyn #krate::ecs::DynamicComponent>))
+        quote!(Some(|| Box::new(<#name>::default()) as Box<dyn engine::ecs::DynamicComponent>))
     };
 
     for variant in variants {
@@ -423,14 +400,14 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
             let to_lua_body = if field_types.len() == 1 {
                 let binding = &bindings[0];
                 quote! {
-                    let lua_val = <_ as #krate::lua::LuaSeralize>::to_lua(#binding, lua, world)?;
+                    let lua_val = <_ as engine::lua::LuaSeralize>::to_lua(#binding, lua, world)?;
                     table.set("data".to_string(), lua_val)?;
                 }
             } else {
                 let sets = bindings.iter().enumerate().map(|(i, binding)| {
                     let idx = i + 1;
                     quote! {
-                        arr.set(#idx, <_ as #krate::lua::LuaSeralize>::to_lua(#binding, lua, world)?)?;
+                        arr.set(#idx, <_ as engine::lua::LuaSeralize>::to_lua(#binding, lua, world)?)?;
                     }
                 });
                 quote! {
@@ -451,14 +428,14 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
                 let ty = &field_types[0];
                 quote! {
                     Ok(#name::#v_name(
-                        <#ty as #krate::lua::LuaSeralize>::from_lua(&data, world)?
+                        <#ty as engine::lua::LuaSeralize>::from_lua(&data, world)?
                     ))
                 }
             } else {
                 let reads = field_types.iter().enumerate().map(|(i, ty)| {
                     let idx = i + 1;
                     quote! {
-                        <#ty as #krate::lua::LuaSeralize>::from_lua(
+                        <#ty as engine::lua::LuaSeralize>::from_lua(
                             &arr.get::<::mlua::Value>(#idx)?,
                             world,
                         )?
@@ -500,8 +477,8 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
         .collect();
 
     quote! {
-        impl #krate::lua::LuaSeralize for #name {
-            fn to_lua(&self, lua: &::mlua::Lua, world: &mut #krate::ecs::World) -> ::mlua::Result<::mlua::Value> {
+        impl engine::lua::LuaSeralize for #name {
+            fn to_lua(&self, lua: &::mlua::Lua, world: &mut engine::ecs::World) -> ::mlua::Result<::mlua::Value> {
                 let table = lua.create_table()?;
                 match self {
                     #(#to_lua_arms)*
@@ -509,7 +486,7 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
                 Ok(::mlua::Value::Table(table))
             }
 
-            fn from_lua(value: &::mlua::Value, world: &mut #krate::ecs::World) -> ::mlua::Result<Self> {
+            fn from_lua(value: &::mlua::Value, world: &mut engine::ecs::World) -> ::mlua::Result<Self> {
                 let table = value.as_table().ok_or_else(|| {
                     ::mlua::Error::RuntimeError(format!(
                         "expected table for {}, found {}", #name_str, value.type_name()
@@ -527,7 +504,7 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
         }
 
         inventory::submit! {
-            #krate::lua::TypeRegistration {
+            engine::lua::TypeRegistration {
                 name: #name_str,
                 typeid: ::std::any::TypeId::of::<#name>(),
                 lua_from_entity: |entity, world, lua| {
@@ -538,7 +515,7 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
                                 format!("entity missing component {}: {:?}", #name_str, e)
                         ))?
                         .clone();
-                    <#name as #krate::lua::LuaSeralize>::to_lua(&comp, lua, world_ref)
+                    <#name as engine::lua::LuaSeralize>::to_lua(&comp, lua, world_ref)
                 },
                 lua_from_resource: |world, lua| {
                     let world_ref = unsafe { &mut *world };
@@ -548,18 +525,18 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
                                 format!("resource {} missing", #name_str)
                         ))?
                         .clone();
-                    <#name as #krate::lua::LuaSeralize>::to_lua(&res, lua, world_ref)
+                    <#name as engine::lua::LuaSeralize>::to_lua(&res, lua, world_ref)
                 },
                 dyn_from_lua: |value, world| {
-                    let val = <#name as #krate::lua::LuaSeralize>::from_lua(value, world)?;
-                    Ok(Box::new(val) as Box<dyn #krate::ecs::DynamicComponent>)
+                    let val = <#name as engine::lua::LuaSeralize>::from_lua(value, world)?;
+                    Ok(Box::new(val) as Box<dyn engine::ecs::DynamicComponent>)
                 },
                 default_construct: #default_construct,
             }
         }
 
         inventory::submit! {
-            #krate::lua::LuaUnionDoc {
+            engine::lua::LuaUnionDoc {
                 name: #name_str,
                 variants: &[#(#variant_entries),*],
             }
@@ -569,7 +546,7 @@ pub fn derive_lua_union(input: TokenStream) -> TokenStream {
             fn assert_clone<T: Clone>() {}
             assert_clone::<#name>();
         };
-    }.into()
+    }
 }
 
 fn generic_arg_to_type_str(arg: &syn::GenericArgument) -> String {

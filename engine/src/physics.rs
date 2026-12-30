@@ -1,9 +1,8 @@
-use proc_macros::{LuaRef, LuaUnion};
 use ultraviolet::{Rotor3, Vec3};
 
 use crate::components::Transform;
 
-#[derive(Default, Debug, Copy, Clone, LuaRef)]
+#[derive(Default, Debug, Copy, Clone)]
 pub struct RigidBody {
     pub velocity: Vec3,
 }
@@ -16,7 +15,7 @@ impl RigidBody {
     }
 }
 
-#[derive(LuaUnion, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum Collider {
     Aabb(Aabb),
     Obb(Obb),
@@ -27,7 +26,7 @@ impl Default for Collider {
     }
 }
 
-#[derive(Debug, Clone, Copy, LuaRef)]
+#[derive(Debug, Clone, Copy)]
 pub struct Aabb {
     pub min: Vec3,
     pub max: Vec3,
@@ -44,7 +43,7 @@ impl Default for Obb {
     }
 }
 
-#[derive(Debug, Clone, Copy, LuaRef)]
+#[derive(Debug, Clone, Copy)]
 pub struct Obb {
     pub center_offset: Vec3,
     pub half_extents: Vec3,
