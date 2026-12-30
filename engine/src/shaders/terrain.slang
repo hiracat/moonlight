@@ -12,10 +12,10 @@ struct ViewProjUBO
     float4x4 view;
     float4x4 projection;
 };
-[[vk::binding(0, 1)]]
+[[vk::binding(1, 0)]]
 ConstantBuffer<ViewProjUBO> vp_uniforms;
 
-[[vk::binding(0, 2)]]
+[[vk::binding(2, 0)]]
 Sampler2D heightmap;
 
 struct HeightMapOut

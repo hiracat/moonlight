@@ -13,6 +13,7 @@ use crate::{
         CompiledRenderGraph, ImageHandle, ImageResource, Pipeline, get_view_from_id,
     },
     resources::{LinearAllocator, ResourceManager, SsboHandle},
+    vulkan::set_name,
 };
 use crate::{resources::Texture, vulkan::SharedAllocator};
 
@@ -448,21 +449,24 @@ impl DescriptorManager {
             let set_key = SetKey {
                 bindings: bindings.clone(),
             };
-            let &mut layout = self
-                .set_layout_cache
-                .entry(set_key)
-                .or_insert_with(|| unsafe {
-                    self.device
-                        .create_descriptor_set_layout(
-                            &vk::DescriptorSetLayoutCreateInfo {
-                                binding_count: vk_bindings.len() as u32,
-                                p_bindings: vk_bindings.as_ptr(),
-                                ..Default::default()
-                            },
-                            None,
-                        )
-                        .unwrap()
-                });
+            let &mut layout =
+                self.set_layout_cache
+                    .entry(set_key.clone())
+                    .or_insert_with(|| unsafe {
+                        let set_layout = self
+                            .device
+                            .create_descriptor_set_layout(
+                                &vk::DescriptorSetLayoutCreateInfo {
+                                    binding_count: vk_bindings.len() as u32,
+                                    p_bindings: vk_bindings.as_ptr(),
+                                    ..Default::default()
+                                },
+                                None,
+                            )
+                            .unwrap();
+                        set_name(set_layout, &format!("{:?}", set_key));
+                        set_layout
+                    });
             set_layouts.insert(*set_index, layout);
         }
 

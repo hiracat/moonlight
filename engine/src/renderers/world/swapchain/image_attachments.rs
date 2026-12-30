@@ -67,6 +67,7 @@ pub fn create_image(
     };
 
     let image = unsafe { device.create_image(&create_info, None).unwrap() };
+    set_name(image, name);
     let requirements = unsafe { device.get_image_memory_requirements(image) };
     let allocation = allocator
         .lock()
@@ -103,7 +104,6 @@ pub fn create_image(
         )
     }
     .unwrap();
-    set_name(image, name);
     set_name(view, &format!("{}_view", name));
 
     Image {
