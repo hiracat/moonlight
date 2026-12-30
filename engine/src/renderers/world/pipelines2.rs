@@ -220,7 +220,7 @@ impl PipelineManager {
         for (idx, pipeline) in execution_order.iter().enumerate() {
             let mut inner = self.inner.borrow_mut();
             let name = &inner.get_pipeline_decl(*pipeline).name;
-            indented_order.push_str(&format!("    {}: {}\n", idx, name));
+            indented_order.push_str(&format!("    {}: {}:{}\n", idx, name, pipeline.uid));
         }
         info!("pipeline execution order: \n{}", indented_order);
 
